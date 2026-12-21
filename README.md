@@ -206,3 +206,7 @@ finally:
 ## Claude Code 与 OpenLux
 
 遇到探测成功、解题时报 `wrong model`，先分别核对模型名和 `stream`。参阅 [Daytona 复跑说明及故障记录](/root/SWERPG-Bench-self-check/daytona-claude/README.md)，其中保留了首轮报错、两种响应格式的处理方法和第二轮验证记录。
+
+## TokenHub 三平台并行
+
+[配置矩阵](experiment_matrix.json) 定义了本次单题验证的 11 个组合。每个平台同时至多执行一个，每个组合只分配给一个平台。运行说明见 [TokenHub 单题验证](tokenhub/README.md)。执行 `python tokenhub/report.py` 从本地归档重建[实验汇总](/root/SWERPG-Bench-self-check/results/tokenhub.md)，不会启动实验。

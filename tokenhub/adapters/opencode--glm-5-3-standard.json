@@ -1,0 +1,7 @@
+{
+  "agent": "opencode",
+  "model": "glm-5-3-standard",
+  "endpoint": "responses",
+  "omit_reasoning_effort_if_equal": "none",
+  "reason": "TokenHub returned HTTP 400 InvalidParameter with reasoning.effort=none. Identical probe without this optional parameter returned HTTP 200 response.completed."
+}

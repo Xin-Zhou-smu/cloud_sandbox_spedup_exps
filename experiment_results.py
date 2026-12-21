@@ -149,6 +149,15 @@ def reason(folder, meta):
         return "interrupted"
     if meta.get("grading_error"):
         return meta["grading_error"]
+    if meta.get("provider")=="TokenHub" and (folder/"solve.log").is_file():
+        text = (folder/"solve.log").read_text(errors="replace")
+        if "401 Client Error: Unauthorized for url: https://public-api.docker.com/" in text:
+            return "Docker management HTTP 401"
+        if re.search(r"^agent [0-9]+ 124 ",text,re.M):
+            return "agent command timed out (1500s)"
+        error = re.search(r"^(probe|agent) ([45]\d\d) set\(\)",text,re.M)
+        if error:
+            return f"TokenHub HTTP {error[2]} during {error[1]}"
     for name, stage in (("results.json","grading"), ("test.id","testing"),
                         ("agent.patch","patch"), ("solve.log","agent"),
                         ("probe-stage.log","probe"), ("setup.log","setup")):
@@ -213,8 +222,17 @@ def begin(mode, limit):
                   platform="daytona" if direct else mode, instance_id="sympy__sympy-26822",
                   run_id=now.strftime("%Y%m%dT%H%M%S%fZ--")+uuid.uuid4().hex,
                   started_at=now.isoformat(), attempt_timeout_seconds=limit)
+    if mode == "tokenhub":
+        matrix = read(Path(__file__).with_name("experiment_matrix.json"))
+        agent, model, platform = (os.environ[k] for k in ("TH_AGENT","TH_MODEL","TH_PLATFORM"))
+        if agent not in matrix["models"][model] or platform not in ("daytona","docker","e2b"):
+            raise ValueError("Unsupported combination")
+        fields.update(experiment=matrix["experiment"], provider=matrix["provider"], platform=platform,
+                      agent=agent+"-"+matrix["versions"][agent], agent_cli=agent,
+                      agent_version=matrix["versions"][agent], model=model, instance_id=matrix["instance_id"],
+                      response_model=matrix["response_models"][model])
     fields["expected_tests"] = expected_tests(fields["instance_id"])
-    if not direct:
+    if not direct and mode != "tokenhub":
         fields["workspace"] = str(Path.cwd())
     fields["runner"] = Path.cwd().name if direct else None
     folder = ROOT / LAYOUT["path"].format(**fields)
@@ -276,7 +294,9 @@ if __name__ == "__main__":
             continue
         folder=Path(item["path"])
         experiment,_,agent,_,platform,_,_=folder.relative_to(ROOT/"incomplete").parts
-        if experiment=="dockerhub-direct":
+        if experiment=="tokenhub-compat":
+            command = "bash " + shlex.quote(str(Path(__file__).resolve().parent/"tokenhub/run.sh")) + " " + shlex.join([platform,read(folder/"metadata.json")["agent_cli"],read(folder/"metadata.json")["model"]])
+        elif experiment=="dockerhub-direct":
             runner=next((k for k,v in DIRECT.items() if agent.split("--")[0]==v),None)
             if not runner:
                 continue

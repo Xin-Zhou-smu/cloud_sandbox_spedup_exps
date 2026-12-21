@@ -58,12 +58,13 @@ def main(mode, script):
     if not isinstance(limit, int) or not 0 < limit <= 1800:
         raise ValueError("Invalid attempt_timeout_seconds")
     direct = mode == "direct"
-    if not direct and Path("metadata.json").exists():
+    pilot = not direct and mode != "tokenhub"
+    if pilot and Path("metadata.json").exists():
         raise FileExistsError("Use a fresh run directory")
     folder, owner = begin(mode, limit)
     meta = folder/"metadata.json"
     os.environ["ATTEMPT_DIR"] = str(folder)
-    if not direct:
+    if pilot:
         shutil.copyfile(meta, "metadata.json")
     started = time.monotonic()
     proc = subprocess.Popen(["bash", "-euo", "pipefail", "-c", script],
@@ -84,7 +85,9 @@ def main(mode, script):
     try:
         update(meta, attempt_timeout_seconds=limit, timed_out=timed_out,
                attempt_exit_code=code, attempt_elapsed_seconds=round(elapsed, 3))
-        if direct:
+        if mode == "tokenhub":
+            subprocess.run([sys.executable, str(Path(__file__).parent/"tokenhub/job.py"), "finish"], check=True,pass_fds=(owner.fileno(),))
+        elif direct:
             if not read(meta).get("snapshot"):
                 update(meta, cleanup="not_started")
             elif read(meta).get("cleanup") != "verified_deleted":
@@ -99,7 +102,7 @@ def main(mode, script):
         update(meta, cleanup="unconfirmed")
         raise
     finally:
-        if not direct:
+        if pilot:
             collect_pilot(folder, read(meta))
             shutil.copyfile(meta, "metadata.json")
         state = finalize(folder, direct)
