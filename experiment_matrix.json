@@ -14,27 +14,25 @@
     "og-6-2-astra-standard": [
       "codex"
     ],
-    "qwen-3-8-max-standard": [
-      "claude-code",
-      "codex",
-      "opencode"
-    ],
     "deepseek-v4-1-flash-1214-standard": [
-      "claude-code",
-      "codex",
       "opencode"
     ],
-    "glm-5-3-standard": [
-      "claude-code",
-      "codex",
+    "qwen-3-8-flash-standard": [
+      "opencode"
+    ],
+    "minimax-m4-standard": [
+      "opencode"
+    ],
+    "kimi-k2-7-code-standard": [
       "opencode"
     ]
   },
   "response_models": {
     "ac-ultra-5-5-standard": "claude-opus-5-5",
     "og-6-2-astra-standard": "gpt-6.2-astra",
-    "qwen-3-8-max-standard": "qwen3.8-max",
     "deepseek-v4-1-flash-1214-standard": "deepseek-v4-1-flash-261214",
-    "glm-5-3-standard": "glm-5.3"
+    "qwen-3-8-flash-standard": "pending",
+    "minimax-m4-standard": "pending",
+    "kimi-k2-7-code-standard": "pending"
   }
 }

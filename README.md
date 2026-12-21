@@ -209,4 +209,4 @@ finally:
 
 ## TokenHub 三平台并行
 
-[配置矩阵](experiment_matrix.json) 定义了本次单题验证的 11 个组合。每个平台同时至多执行一个，每个组合只分配给一个平台。运行说明见 [TokenHub 单题验证](tokenhub/README.md)。执行 `python tokenhub/report.py` 从本地归档重建[实验汇总](/root/SWERPG-Bench-self-check/results/tokenhub.md)，不会启动实验。
+[配置矩阵](experiment_matrix.json) 启用 6 个组合，另存[原 11 个试跑组合](tokenhub/experiment_matrix.pilot.json)供查阅。每个平台同时至多执行一个，每个组合只分配给一个平台。运行说明见 [TokenHub 单题验证](tokenhub/README.md)。执行 `python tokenhub/report.py` 从本地归档重建[实验汇总](/root/SWERPG-Bench-self-check/results/tokenhub.md)，不会启动实验。

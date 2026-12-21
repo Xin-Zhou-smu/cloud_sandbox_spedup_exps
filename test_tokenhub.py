@@ -10,14 +10,24 @@ class TokenHubTest(unittest.TestCase):
     def test_matrix(self):
         matrix=json.loads(Path('experiment_matrix.json').read_text())
         pairs=[(a,m) for m,agents in matrix['models'].items() for a in agents]
-        self.assertEqual(len(pairs),11)
-        self.assertEqual(len(set(pairs)),11)
-        self.assertEqual(matrix['models']['ac-ultra-5-5-standard'],['claude-code'])
-        self.assertEqual(matrix['models']['og-6-2-astra-standard'],['codex'])
+        expected={
+            ('claude-code','ac-ultra-5-5-standard'),
+            ('codex','og-6-2-astra-standard'),
+            ('opencode','deepseek-v4-1-flash-1214-standard'),
+            ('opencode','qwen-3-8-flash-standard'),
+            ('opencode','minimax-m4-standard'),
+            ('opencode','kimi-k2-7-code-standard'),
+        }
+        self.assertCountEqual(pairs,expected)
         self.assertEqual(set(matrix['models']),set(matrix['response_models']))
+        pilot=json.loads(Path('tokenhub/experiment_matrix.pilot.json').read_text())
+        old={(a,m) for m,agents in pilot['models'].items() for a in agents}
+        self.assertEqual(len(old),11)
+        for a,m in expected-old:
+            self.assertEqual(matrix['response_models'][m],'pending')
         for path in Path('tokenhub/adapters').glob('*.json'):
             rule=json.loads(path.read_text())
-            self.assertIn((rule['agent'],rule['model']),pairs)
+            self.assertIn((rule['agent'],rule['model']),expected | old)
             self.assertEqual(path.stem,rule['agent']+'--'+rule['model'])
 
     @patch('tokenhub.docker_auth.requests.post')

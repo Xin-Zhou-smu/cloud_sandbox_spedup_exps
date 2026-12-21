@@ -1,6 +1,19 @@
 # TokenHub 单题验证
 
-[实验矩阵](../experiment_matrix.json) 限定 5 个模型和 11 个组合。仅使用原始版本的安装包。调度机校验包和云端可执行文件的 SHA256，使用专用目录和本地转发地址。Claude Code 使用 Messages，Codex 和 OpenCode 使用 Responses。调度机只向 TokenHub 发送矩阵中选定的请求 ID。响应模型名需与请求 ID 或该 ID 实测对应的名称一致。HTTP 200 仍要检查结束事件。密钥仅从调度机的 /root/.env.tokenhub 读取。
+[实验矩阵](../experiment_matrix.json) 启用以下 6 个组合。[原 11 个组合](experiment_matrix.pilot.json)仅供核对历史记录。
+
+| 模型 ID | 唯一允许的 Agent |
+|---|---|
+| `ac-ultra-5-5-standard` | Claude Code |
+| `og-6-2-astra-standard` | Codex |
+| `deepseek-v4-1-flash-1214-standard` | OpenCode |
+| `qwen-3-8-flash-standard` | OpenCode |
+| `minimax-m4-standard` | OpenCode |
+| `kimi-k2-7-code-standard` | OpenCode |
+
+新增的后三个模型尚未验证响应别名，`pending` 表示只接受原始请求 ID。出现其他返回名时先停下核实。
+
+仅使用原始版本的安装包。调度机校验包和云端可执行文件的 SHA256，使用专用目录和本地转发地址。Claude Code 使用 Messages，Codex 和 OpenCode 使用 Responses。调度机只向 TokenHub 发送矩阵中选定的请求 ID。响应模型名需与请求 ID 或该 ID 实测对应的名称一致。HTTP 200 仍要检查结束事件。密钥仅从调度机的 /root/.env.tokenhub 读取。
 
 ## 单次启动
 

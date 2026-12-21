@@ -295,6 +295,10 @@ if __name__ == "__main__":
         folder=Path(item["path"])
         experiment,_,agent,_,platform,_,_=folder.relative_to(ROOT/"incomplete").parts
         if experiment=="tokenhub-compat":
+            metadata = read(folder/"metadata.json")
+            models = read(Path(__file__).with_name("experiment_matrix.json"))["models"]
+            if metadata.get("agent_cli") not in models.get(metadata.get("model"), []):
+                continue
             command = "bash " + shlex.quote(str(Path(__file__).resolve().parent/"tokenhub/run.sh")) + " " + shlex.join([platform,read(folder/"metadata.json")["agent_cli"],read(folder/"metadata.json")["model"]])
         elif experiment=="dockerhub-direct":
             runner=next((k for k,v in DIRECT.items() if agent.split("--")[0]==v),None)

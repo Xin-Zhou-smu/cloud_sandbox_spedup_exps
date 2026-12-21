@@ -24,7 +24,8 @@ out=Path(os.environ.get("ATTEMPT_DIR","."))
 platform,agent,model=(os.environ[x] for x in ("TH_PLATFORM","TH_AGENT","TH_MODEL"))
 matrix=read(ROOT/"experiment_matrix.json")
 cfg=read(ROOT/"sandbox_resources.json")
-assert agent in matrix['models'][model] and platform in ['daytona','docker','e2b']
+if agent not in matrix['models'].get(model,[]) or platform not in ('daytona','docker','e2b'):
+    raise ValueError('Combination not enabled in experiment_matrix.json')
 assert cfg['per_sandbox']==dict(vcpus=4,memory_mib=8192,disk_budget_gib=10)
 creds=dotenv_values(Path.home()/'.config/cloud-sandbox/credentials.env')
 token=Path('/root/.env.tokenhub').read_text().strip()
