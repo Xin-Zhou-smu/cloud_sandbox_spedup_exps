@@ -1,0 +1,25 @@
+{
+  "attempt_timeout_seconds": 1800,
+  "hard_stop_usd": {
+    "daytona": 180,
+    "e2b": 90,
+    "docker": 45
+  },
+  "per_sandbox": {
+    "vcpus": 4,
+    "memory_mib": 8192,
+    "disk_budget_gib": 10
+  },
+  "daytona": {
+    "snapshot": "daytona-large"
+  },
+  "docker": {
+    "resources": {
+      "cpus": 4,
+      "memory_mib": 8192
+    }
+  },
+  "e2b": {
+    "template": "experiment-4cpu-8g-10g"
+  }
+}

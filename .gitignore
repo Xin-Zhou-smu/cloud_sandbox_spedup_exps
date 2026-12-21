@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+credentials.env
+credentials.env.*
+!credentials.env.example
+.venv/
+__pycache__/
+*.py[cod]
