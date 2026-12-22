@@ -151,6 +151,8 @@ def reason(folder, meta):
         return meta["grading_error"]
     if meta.get("provider")=="TokenHub" and (folder/"solve.log").is_file():
         text = (folder/"solve.log").read_text(errors="replace")
+        if "RuntimeError: probe mismatch" in text:
+            return "模型探测未返回要求的文本"
         if "401 Client Error: Unauthorized for url: https://public-api.docker.com/" in text:
             return "Docker management HTTP 401"
         if re.search(r"^agent [0-9]+ 124 ",text,re.M):
