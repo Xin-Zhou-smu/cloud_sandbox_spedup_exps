@@ -172,6 +172,8 @@ def refresh():
         fcntl.flock(lock, fcntl.LOCK_EX)
         recover()
         old = read(ROOT / "retry_history.json")
+        marker = ROOT / "tokenhub-current"
+        current = marker.read_text().strip() if marker.exists() else None
         records = []
         children = {}
         for state in LAYOUT["states"]:
@@ -186,7 +188,9 @@ def refresh():
         pending, rows = [], []
         for state, folder, m in sorted(records, key=lambda r:r[1].name):
             detail = ""
-            if state == "incomplete":
+            if state == "incomplete" and current and m.get("provider")=="TokenHub" and m.get("series")!=current:
+                detail = reason(folder, m) + " | 历史批次"
+            elif state == "incomplete":
                 detail = reason(folder, m)
                 if folder.name in children:
                     detail += " | 已重试 " + children[folder.name]
@@ -227,6 +231,8 @@ def begin(mode, limit):
         agent, model, platform = (os.environ[k] for k in ("TH_AGENT","TH_MODEL","TH_PLATFORM"))
         if agent not in matrix["models"][model] or platform not in ("daytona","docker","e2b"):
             raise ValueError("Unsupported combination")
+        if os.getenv("TH_SERIES"):
+            fields.update(series=os.environ["TH_SERIES"],position=int(os.environ["TH_POSITION"]))
         fields.update(experiment=matrix["experiment"], provider=matrix["provider"], platform=platform,
                       agent=agent+"-"+matrix["versions"][agent], agent_cli=agent,
                       agent_version=matrix["versions"][agent], model=model, instance_id=matrix["instance_id"],
@@ -299,7 +305,10 @@ if __name__ == "__main__":
             models = read(Path(__file__).with_name("experiment_matrix.json"))["models"]
             if metadata.get("agent_cli") not in models.get(metadata.get("model"), []):
                 continue
-            command = "bash " + shlex.quote(str(Path(__file__).resolve().parent/"tokenhub/run.sh")) + " " + shlex.join([platform,read(folder/"metadata.json")["agent_cli"],read(folder/"metadata.json")["model"]])
+            prefix = ""
+            if metadata.get("series"):
+                prefix = "TH_SERIES="+shlex.quote(metadata["series"])+" TH_POSITION="+str(int(metadata["position"]))+" "
+            command = prefix + "bash " + shlex.quote(str(Path(__file__).resolve().parent/"tokenhub/run.sh")) + " " + shlex.join([platform,read(folder/"metadata.json")["agent_cli"],read(folder/"metadata.json")["model"]])
         elif experiment=="dockerhub-direct":
             runner=next((k for k,v in DIRECT.items() if agent.split("--")[0]==v),None)
             if not runner:

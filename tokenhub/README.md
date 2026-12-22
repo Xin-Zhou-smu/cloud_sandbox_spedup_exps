@@ -11,9 +11,13 @@
 | `minimax-m4-standard` | OpenCode |
 | `kimi-k2-7-code-standard` | OpenCode |
 
-新增的后三个模型尚未验证响应别名，`pending` 表示只接受原始请求 ID。出现其他返回名时先停下核实。
+响应名在 experiment_matrix.json 中单独记录。请求仍使用原 ID。
 
-仅使用原始版本的安装包。调度机校验包和云端可执行文件的 SHA256，使用专用目录和本地转发地址。Claude Code 使用 Messages，Codex 和 OpenCode 使用 Responses。调度机只向 TokenHub 发送矩阵中选定的请求 ID。响应模型名需与请求 ID 或该 ID 实测对应的名称一致。HTTP 200 仍要检查结束事件。密钥仅从调度机的 /root/.env.tokenhub 读取。
+仅使用原始版本的安装包。调度机校验包和云端可执行文件的 SHA256，使用专用目录和本地转发地址。Claude Code 和 OpenCode + Kimi 使用 Messages，其余组合使用 Responses。调度机只向 TokenHub 发送矩阵中选定的请求 ID。响应模型名需与请求 ID 或该 ID 实测对应的名称一致。HTTP 200 仍要检查结束事件。密钥仅从调度机的 /root/.env.tokenhub 读取。
+
+## 三平台串行批次
+
+仅在明确授权新批次时运行 `python tokenhub/serial.py --start`。顺序为 Daytona 6 组、E2B 6 组、Docker Cloud 6 组，全局并发 1。上组确认清理后才启动下组。已结束的实验不会自动重跑。清理未确认或预算不足时会中止调度。新批次取代 tokenhub.md 中的旧结果，旧证据目录保留。results/tokenhub-current 记录当前批次，results/series/批次号/ 保存本轮配置和 01.log 至 18.log。对运行中的批次，在该目录创建 STOP 可禁止下一组启动。
 
 ## 单次启动
 
@@ -25,7 +29,7 @@
 PY=/path/to/python bash tokenhub/run.sh docker codex og-6-2-astra-standard
 ```
 
-每个平台最多同时执行一个组合。任务切换时先核实上一对实例已释放。每次实验总限时 1800 秒，使用 4 vCPU、8 GiB、10 GiB 磁盘预算。当前用量核算仅覆盖本次 2026 年 12 月试跑，按历史每次至少预留 1 美元并另留 5 美元余量。扩大规模或跨月前重新对账。费用估算按实例创建至删除的时长，Docker 每小时 0.28 美元，E2B 每秒 0.000092 美元，Daytona 以用量接口复核。不包括模型和快照费用。
+全局只能同时执行一个组合。任务切换时先核实上一对实例已释放。每次实验总限时 1800 秒，使用 4 vCPU、8 GiB、10 GiB 磁盘预算。当前用量核算仅覆盖本次 2026 年 12 月试跑，按历史每次至少预留 1 美元并另留 5 美元余量。扩大规模或跨月前重新对账。费用估算按实例创建至删除的时长，Docker 每小时 0.28 美元，E2B 每秒 0.000092 美元，Daytona 以用量接口复核。不包括模型和快照费用。
 
 ## 验证与排障
 
@@ -42,3 +46,10 @@ PY=/path/to/python bash tokenhub/run.sh docker codex og-6-2-astra-standard
 - Codex + DeepSeek 曾遇到上游 502。仅在网关返回 502、503 或 504 且没有收到模型事件时允许同一请求最多重发两次。不得因此自动重启实验。
 - 30 分钟包含准备和评分。解题 CLI 命令另有 1500 秒上限，触发时单列为命令超时。Daytona 实例寿命不得超过本轮剩余时间。
 - 运行 `python tokenhub/daytona_usage.py` 可查询已结束的 Daytona 实例并保存 [平台返回的费用](/root/SWERPG-Bench-self-check/results/tokenhub-daytona-usage.json)。[Docker 价格](https://www.docker.com/c/sbx-promo/) 和 [E2B 价格](https://e2b.dev/pricing) 用于估算另外两家的计算费用。
+
+
+## 新模型预检
+
+- Qwen Flash 的 Responses 返回 qwen3.8-flash。
+- MiniMax M4 拒绝 reasoning.effort=none，省略该值后返回 MiniMax-M4。只对本组合移除此值。
+- Kimi K2.7 Code 的 Responses 返回 response.failed，提示当前模型没有启用 Agent 能力。Messages 探测成功返回 kimi-k2.7-code、tool_use 和 message_stop，因此为它选择 OpenCode 自带的 anthropic-compatible 提供器。

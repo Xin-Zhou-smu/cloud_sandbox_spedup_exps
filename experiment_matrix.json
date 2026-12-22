@@ -31,8 +31,8 @@
     "ac-ultra-5-5-standard": "claude-opus-5-5",
     "og-6-2-astra-standard": "gpt-6.2-astra",
     "deepseek-v4-1-flash-1214-standard": "deepseek-v4-1-flash-261214",
-    "qwen-3-8-flash-standard": "pending",
-    "minimax-m4-standard": "pending",
-    "kimi-k2-7-code-standard": "pending"
+    "qwen-3-8-flash-standard": "qwen3.8-flash",
+    "minimax-m4-standard": "MiniMax-M4",
+    "kimi-k2-7-code-standard": "kimi-k2.7-code"
   }
 }

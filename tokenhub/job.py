@@ -31,6 +31,8 @@ creds=dotenv_values(Path.home()/'.config/cloud-sandbox/credentials.env')
 token=Path('/root/.env.tokenhub').read_text().strip()
 endpoint='messages' if agent=='claude-code' else 'responses'
 adapter=HERE/'adapters'/f'{agent}--{model}.json'
+if adapter.exists():
+    endpoint=read(adapter)['endpoint']
 spec=read(ROOT/'agent_dist/manifest.json')['agents'][agent]
 assert matrix['versions'][agent]==spec['version']
 archive=ROOT/'agent_dist'/agent/spec['version']/'linux-x64/package.tgz'
@@ -59,6 +61,8 @@ def preflight():
         m=read(path)
         if m.get('platform')==platform and m.get('cleanup') not in ('verified_deleted','not_started'):
             raise RuntimeError('check previous resources '+path.parent.name)
+        if (os.getenv('TH_SERIES') and m.get('series')!=os.getenv('TH_SERIES')) or m.get('platform')!=platform:
+            continue
         if (m.get('provider'),m.get('agent_cli'),m.get('model'),m.get('instance_id'))==('TokenHub',agent,model,matrix['instance_id']):
             if path.parent.name!=os.getenv('RETRY_OF'):
                 if 'completed' in path.parts or not os.getenv('RETRY_OF'):
@@ -164,6 +168,12 @@ df -Pk /testbed""",120))
     for name in files:
         path=HERE/name if name=='inference.py' else base/('daytona-hub' if agent=='opencode' else 'daytona-codex')/name
         data=path.read_text().replace('gpt-5.6-terra',model).replace('openlux','tokenhub').replace('OpenLux','TokenHub')
+        if name=='oc.json' and adapter.exists():
+            provider=read(adapter).get('package')
+            if provider:
+                oc=json.loads(data)
+                oc['providers']['tokenhub']['package']=provider
+                data=json.dumps(oc)
         atomic(out/name,data)
         b.fs.upload_file(data.encode(),'/tmp/'+name)
         run(b,'chmod 644 /tmp/'+name)
@@ -178,7 +188,7 @@ def relay(b,label):
         rule=read(out/'adapter.json')
         assert (rule['agent'],rule['model'],rule['endpoint'])==(agent,model,endpoint)
         reasoning=req.get('reasoning')
-        if isinstance(reasoning,dict) and reasoning.get('effort')==rule['omit_reasoning_effort_if_equal']:
+        if 'omit_reasoning_effort_if_equal' in rule and isinstance(reasoning,dict) and reasoning.get('effort')==rule['omit_reasoning_effort_if_equal']:
             del reasoning['effort']
             if not reasoning:del req['reasoning']
             print(label,'omitted unsupported reasoning.effort=none',flush=True)
@@ -238,11 +248,21 @@ def stage(b,label,prompt):
         (out/(label+ext)).write_bytes(data)
         return data
     check=0
+    last_backup=time.monotonic()
     try:
         while True:
             if time.time()-check>45:budget();check=time.time()
             state=run(b,'cd /tmp; if test -f done; then echo done; elif test -f request; then echo request; else sleep 0.6; fi')
             if state=='done':break
+            if label=='agent' and time.monotonic()-last_backup>180:
+                last_backup=time.monotonic()
+                prefix='runuser -u solver -- ' if day else ''
+                try:
+                    run(b,'cd /testbed && '+prefix+'git diff --binary HEAD > /tmp/archive.partial')
+                    diff=b.fs.download_file('/tmp/archive.partial')
+                    if diff:(out/'partial.patch').write_bytes(diff)
+                except Exception as exc:
+                    print('intermediate diff unavailable',type(exc).__name__)
             if state=='request':
                 take('.jsonl')
                 relay(b,label)

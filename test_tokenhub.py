@@ -23,8 +23,8 @@ class TokenHubTest(unittest.TestCase):
         pilot=json.loads(Path('tokenhub/experiment_matrix.pilot.json').read_text())
         old={(a,m) for m,agents in pilot['models'].items() for a in agents}
         self.assertEqual(len(old),11)
-        for a,m in expected-old:
-            self.assertEqual(matrix['response_models'][m],'pending')
+        self.assertNotIn('pending',matrix['response_models'].values())
+        self.assertEqual(matrix['response_models']['minimax-m4-standard'],'MiniMax-M4')
         for path in Path('tokenhub/adapters').glob('*.json'):
             rule=json.loads(path.read_text())
             self.assertIn((rule['agent'],rule['model']),expected | old)

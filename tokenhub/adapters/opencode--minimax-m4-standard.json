@@ -1,0 +1,7 @@
+{
+  "agent": "opencode",
+  "model": "minimax-m4-standard",
+  "endpoint": "responses",
+  "omit_reasoning_effort_if_equal": "none",
+  "reason": "HTTP 400: MiniMax-M4 requires adaptive thinking. Omitting unsupported effort=none returned response.completed."
+}
