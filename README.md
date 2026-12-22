@@ -209,4 +209,4 @@ finally:
 
 ## TokenHub 三平台串行验证
 
-[配置矩阵](experiment_matrix.json) 启用 6 个组合，另存[原 11 个试跑组合](tokenhub/experiment_matrix.pilot.json)供查阅。每个平台执行全部 6 个组合，全局并发 1。先 Daytona，再 E2B，最后 Docker Cloud。运行说明见 [TokenHub 单题验证](tokenhub/README.md)。执行 `python tokenhub/report.py` 从本地归档重建[实验汇总](/root/SWERPG-Bench-self-check/results/tokenhub.md)，不会启动实验。
+[配置矩阵](experiment_matrix.json) 保留 6 个组合，当前停用 Qwen Flash 和 Kimi，另存[原 11 个试跑组合](tokenhub/experiment_matrix.pilot.json)供查阅。每个平台仅执行未停用的组合，全局并发 1。先 Daytona，再 E2B，最后 Docker Cloud。运行说明见 [TokenHub 单题验证](tokenhub/README.md)。执行 `python tokenhub/report.py` 从本地归档重建[实验汇总](/root/SWERPG-Bench-self-check/results/tokenhub.md)，不会启动实验。

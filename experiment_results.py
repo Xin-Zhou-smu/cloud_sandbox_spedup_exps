@@ -174,6 +174,7 @@ def refresh():
         old = read(ROOT / "retry_history.json")
         marker = ROOT / "tokenhub-current"
         current = marker.read_text().strip() if marker.exists() else None
+        excluded=read(Path(__file__).with_name("experiment_matrix.json")).get("skip_models",[])
         records = []
         children = {}
         for state in LAYOUT["states"]:
@@ -190,6 +191,8 @@ def refresh():
             detail = ""
             if state == "incomplete" and current and m.get("provider")=="TokenHub" and m.get("series")!=current:
                 detail = reason(folder, m) + " | 历史批次"
+            elif state=="incomplete" and m.get("provider")=="TokenHub" and m.get("model") in excluded:
+                detail=reason(folder,m)+" | 已按指示停用"
             elif state == "incomplete":
                 detail = reason(folder, m)
                 if folder.name in children:
@@ -229,7 +232,7 @@ def begin(mode, limit):
     if mode == "tokenhub":
         matrix = read(Path(__file__).with_name("experiment_matrix.json"))
         agent, model, platform = (os.environ[k] for k in ("TH_AGENT","TH_MODEL","TH_PLATFORM"))
-        if agent not in matrix["models"][model] or platform not in ("daytona","docker","e2b"):
+        if model in matrix.get("skip_models",[]) or agent not in matrix["models"][model] or platform not in ("daytona","docker","e2b"):
             raise ValueError("Unsupported combination")
         if os.getenv("TH_SERIES"):
             fields.update(series=os.environ["TH_SERIES"],position=int(os.environ["TH_POSITION"]))

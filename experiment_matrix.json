@@ -34,5 +34,9 @@
     "qwen-3-8-flash-standard": "qwen3.8-flash",
     "minimax-m4-standard": "MiniMax-M4",
     "kimi-k2-7-code-standard": "kimi-k2.7-code"
-  }
+  },
+  "skip_models": [
+    "qwen-3-8-flash-standard",
+    "kimi-k2-7-code-standard"
+  ]
 }

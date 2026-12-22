@@ -1,6 +1,6 @@
 # TokenHub 单题验证
 
-[实验矩阵](../experiment_matrix.json) 启用以下 6 个组合。[原 11 个组合](experiment_matrix.pilot.json)仅供核对历史记录。
+[实验矩阵](../experiment_matrix.json) 保留以下 6 个组合。当前按 skip_models 跳过 Qwen Flash、Kimi，已归档的结果不变。[原 11 个组合](experiment_matrix.pilot.json)仅供核对历史记录。
 
 | 模型 ID | 唯一允许的 Agent |
 |---|---|
@@ -13,11 +13,11 @@
 
 响应名在 experiment_matrix.json 中单独记录。请求仍使用原 ID。
 
-仅使用原始版本的安装包。调度机校验包和云端可执行文件的 SHA256，使用专用目录和本地转发地址。Claude Code 和 OpenCode + Kimi 使用 Messages，其余组合使用 Responses。调度机只向 TokenHub 发送矩阵中选定的请求 ID。响应模型名需与请求 ID 或该 ID 实测对应的名称一致。HTTP 200 仍要检查结束事件。密钥仅从调度机的 /root/.env.tokenhub 读取。
+仅使用原始版本的安装包。调度机校验包和云端可执行文件的 SHA256，使用专用目录和本地转发地址。Claude Code 使用 Messages，OpenCode + Kimi 使用 Chat Completions，其余组合使用 Responses。调度机只向 TokenHub 发送矩阵中选定的请求 ID。响应模型名需与请求 ID 或该 ID 实测对应的名称一致。HTTP 200 仍要检查结束事件。密钥仅从调度机的 /root/.env.tokenhub 读取。
 
 ## 三平台串行批次
 
-仅在明确授权新批次时运行 `python tokenhub/serial.py --start`。顺序为 Daytona 6 组、E2B 6 组、Docker Cloud 6 组，全局并发 1。上组确认清理后才启动下组。已结束的实验不会自动重跑。清理未确认或预算不足时会中止调度。新批次取代 tokenhub.md 中的旧结果，旧证据目录保留。results/tokenhub-current 记录当前批次，results/series/批次号/ 保存本轮配置和 01.log 至 18.log。对运行中的批次，在该目录创建 STOP 可禁止下一组启动。
+仅在明确授权新批次时运行 `python tokenhub/serial.py --start`。顺序为 Daytona、E2B、Docker Cloud，每个平台只执行未停用的组合，全局并发 1。上组确认清理后才启动下组。已结束的实验不会自动重跑。清理未确认或预算不足时会中止调度。新批次取代 tokenhub.md 中的旧结果，旧证据目录保留。results/tokenhub-current 记录当前批次，results/series/批次号/ 保存本轮配置和 01.log 至 18.log。对运行中的批次，在该目录创建 STOP 可禁止下一组启动。
 
 ## 单次启动
 
@@ -52,4 +52,6 @@ PY=/path/to/python bash tokenhub/run.sh docker codex og-6-2-astra-standard
 
 - Qwen Flash 的 Responses 返回 qwen3.8-flash。
 - MiniMax M4 拒绝 reasoning.effort=none，省略该值后返回 MiniMax-M4。只对本组合移除此值。
-- Kimi K2.7 Code 的 Responses 返回 response.failed，提示当前模型没有启用 Agent 能力。Messages 探测成功返回 kimi-k2.7-code、tool_use 和 message_stop，因此为它选择 OpenCode 自带的 anthropic-compatible 提供器。
+- Kimi K2.7 Code 的 Responses 返回 response.failed，提示当前模型没有启用 Agent 能力。Messages 探测成功返回 kimi-k2.7-code、tool_use 和 message_stop，但正式 CLI 探测及单独请求均未得到可见文本。Chat Completions 可分别返回文本和工具调用，后续使用内置 openai-compatible 提供器。
+
+经明确授权继续当前批次时，先核实并移走 STOP 文件，运行 `python tokenhub/serial.py --continue-unstarted`。保留原编号，只启动没有历史记录且未停用的任务。

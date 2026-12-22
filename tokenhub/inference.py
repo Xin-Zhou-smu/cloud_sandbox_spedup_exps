@@ -4,7 +4,7 @@ from pathlib import Path
 import time
 class Handler(BaseHTTPRequestHandler):
  def do_POST(self):
-  if self.path.split('?')[0] not in ('/v1/messages','/v1/responses'): return self.send_error(404)
+  if self.path.split('?')[0] not in ('/v1/messages','/v1/responses','/v1/chat/completions'): return self.send_error(404)
   Path('request.tmp').write_bytes(self.rfile.read(int(self.headers['Content-Length'])))
   Path('request.tmp').replace('request')
   for _ in range(3600):

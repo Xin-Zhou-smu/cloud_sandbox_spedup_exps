@@ -37,6 +37,6 @@ Daytona、E2B 和 Docker Cloud Sandboxes 的每道题每次尝试共用 1800 秒
 
 ## TokenHub 单题实验
 
-仅运行 experiment_matrix.json 中启用的 6 个组合。新增的 Qwen Flash、MiniMax M4 和 Kimi Code 仅配合 OpenCode。按已核验的模型名映射检查响应，未知名称必须停止核查。历史试跑配置不授权启动旧组合。本轮按 Daytona、E2B、Docker Cloud 的顺序逐平台执行，每个平台按矩阵顺序验证全部 6 个组合，全局并发为 1。同一批次内以平台、模型、CLI 和题号区分结果。通过 tokenhub/run.sh 启动。先核对已完成记录、资源清理和预算。请求模型 ID 固定，按矩阵核对实际返回的模型名及协议结束事件。不要把 HTTP 200 或 /v1/models 返回的清单当作推理成功。服务端缺少渠道时保留原错误，不得切换模型。
+按 experiment_matrix.json 的 skip_models 跳过 Qwen Flash 和 Kimi，包括后续重试。新增的 Qwen Flash、MiniMax M4 和 Kimi Code 仅配合 OpenCode。按已核验的模型名映射检查响应，未知名称必须停止核查。历史试跑配置不授权启动旧组合。本轮按 Daytona、E2B、Docker Cloud 的顺序逐平台执行，每个平台按矩阵顺序验证未停用的组合，全局并发为 1。同一批次内以平台、模型、CLI 和题号区分结果。通过 tokenhub/run.sh 启动。先核对已完成记录、资源清理和预算。请求模型 ID 固定，按矩阵核对实际返回的模型名及协议结束事件。不要把 HTTP 200 或 /v1/models 返回的清单当作推理成功。服务端缺少渠道时保留原错误，不得切换模型。
 
 使用 agent_dist 中锁定的原始 CLI。只在调用或协议确有不兼容时做最小适配，按组合保存配置、改动原因和验证记录。不得为改善解题结果改写 Agent 提示词或解题策略。详见 tokenhub/README.md。

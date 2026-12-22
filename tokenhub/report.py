@@ -37,7 +37,7 @@ def report():
             for name,digest in m.get('sha256',{}).items():
                 assert hashlib.sha256((d/name).read_bytes()).hexdigest()==digest,name
         if status=='incomplete':
-            status='中止 · '+reason(d,m)
+            status='用户停止' if m.get('attempt_exit_code')==130 and m['model'] in matrix.get('skip_models',[]) else '中止 · '+reason(d,m)
         runs.append((d,m,status))
     if current:
         rows[2]+=' · 批次 '+current
@@ -46,6 +46,9 @@ def report():
         for model,agents in matrix['models'].items():
             for agent in agents:
                 matching=[r for r in runs if r[1]['model']==model and r[1]['agent_cli']==agent and (not platform or r[1]['platform']==platform)]
+                if not matching and model in matrix.get('skip_models',[]):
+                    rows.append(f'| {agent} | {model} | {platform} | 用户跳过 |'+' — |'*8)
+                    continue
                 if not matching:
                     rows.append(f'| {agent} | {model} | {platform or "—"} | 待运行 |'+' — |'*8)
                     continue

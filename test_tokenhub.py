@@ -19,6 +19,7 @@ class TokenHubTest(unittest.TestCase):
             ('opencode','kimi-k2-7-code-standard'),
         }
         self.assertCountEqual(pairs,expected)
+        self.assertCountEqual(matrix['skip_models'],['qwen-3-8-flash-standard','kimi-k2-7-code-standard'])
         self.assertEqual(set(matrix['models']),set(matrix['response_models']))
         pilot=json.loads(Path('tokenhub/experiment_matrix.pilot.json').read_text())
         old={(a,m) for m,agents in pilot['models'].items() for a in agents}

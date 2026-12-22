@@ -1,7 +1,7 @@
 {
   "agent": "opencode",
   "model": "kimi-k2-7-code-standard",
-  "endpoint": "messages",
-  "package": "@opencode/ai/providers/anthropic-compatible",
-  "reason": "TokenHub Responses returned response.failed InvalidParameter (Agent capabilities are not enabled). Messages returned kimi-k2.7-code, tool_use and message_stop."
+  "endpoint": "chat/completions",
+  "package": "@opencode/ai/providers/openai-compatible",
+  "reason": "Responses returned InvalidParameter. Messages returned no visible text in the CLI probe and in a separate API check. Chat Completions returned both visible text and tool calls in independent checks."
 }

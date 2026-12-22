@@ -24,7 +24,7 @@ out=Path(os.environ.get("ATTEMPT_DIR","."))
 platform,agent,model=(os.environ[x] for x in ("TH_PLATFORM","TH_AGENT","TH_MODEL"))
 matrix=read(ROOT/"experiment_matrix.json")
 cfg=read(ROOT/"sandbox_resources.json")
-if agent not in matrix['models'].get(model,[]) or platform not in ('daytona','docker','e2b'):
+if model in matrix.get('skip_models',[]) or agent not in matrix['models'].get(model,[]) or platform not in ('daytona','docker','e2b'):
     raise ValueError('Combination not enabled in experiment_matrix.json')
 assert cfg['per_sandbox']==dict(vcpus=4,memory_mib=8192,disk_budget_gib=10)
 creds=dotenv_values(Path.home()/'.config/cloud-sandbox/credentials.env')
@@ -210,6 +210,9 @@ def relay(b,label):
     for x in objects:
         if isinstance(x.get('usage'),dict):usage.update(x['usage'])
     last=events[-1].get('type') if events else None
+    if endpoint=='chat/completions' and events and raw.rstrip().endswith(b'data: [DONE]'):
+        if any(c.get('finish_reason') in ('stop','tool_calls') for e in events for c in e.get('choices',[])):
+            last='chat.completed'
     row=dict(time=time.time(),stage=label,model=model,returned=sorted(names),endpoint=endpoint,
              status=r.status_code,stream=stream,last=last,usage=usage)
     with (out/'api.jsonl').open('a') as f:print(json.dumps(row),file=f)
@@ -220,7 +223,8 @@ def relay(b,label):
         raise RuntimeError('TokenHub did not complete request')
     allowed={model,matrix['response_models'][model]}-{'pending'}
     if not names or not names<=allowed:raise ValueError('unexpected response model '+str(names))
-    if stream and last not in ('message_stop','response.completed'):raise ValueError(last)
+    if stream and last!={'messages':'message_stop','responses':'response.completed','chat/completions':'chat.completed'}[endpoint]:
+        raise ValueError(last)
     b.fs.upload_file(raw,'/tmp/answer.tmp')
     run(b,'cd /tmp; rm request; mv answer.tmp answer')
 
