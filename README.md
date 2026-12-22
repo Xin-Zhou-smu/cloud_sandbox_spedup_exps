@@ -1,10 +1,14 @@
 # 云端沙箱实验
 
-## 每次单题实验限时 30 分钟
+## 单题限时
 
-Daytona、E2B 和 Docker Cloud Sandboxes 的每道题每次尝试共用 1800 秒。调度机通过 `run_attempt.py` 读取 `/root/cloud_sandbox_spedup_exps/sandbox_resources.json` 的 `attempt_timeout_seconds`。从准备开始计时，模型探测、解题、提取补丁、换实例和 GT 评分都计入。切换阶段或实例不得重置计时。命令超时、实例寿命和费用保护仍可提前结束实验。
+Daytona、E2B 和 Docker Cloud Sandboxes 每次尝试从准备开始计时，合计最多 40 分钟。调度机通过 `run_attempt.py` 读取 `/root/cloud_sandbox_spedup_exps/sandbox_resources.json`，在创建尝试时把三个限时写入 `metadata.json`。
 
-统一从对应目录的 `run.sh` 启动。新入口也必须使用同一总限时。到时立即终止实验，保留已同步文件，在 `metadata.json` 记录 `timed_out` 和耗时，未执行的测试不得计为通过。超时退出码为 124。到时后只允许留档和清理，核实删除失败须告警。不得自动重试。另行重试须新建目录并重新核算预算。
+- `agent_timeout_seconds` 为 1800 秒。通过模型探测后，Agent 从开始解题起最多运行 30 分钟。
+- `grading_timeout_seconds` 为 600 秒。进入独立评分阶段后，创建评分实例、应用补丁、运行官方测试和生成评分结果共用 10 分钟。
+- `attempt_timeout_seconds` 为 2400 秒。准备、探测、解题、提取补丁、换实例和评分都计入总时间。切换阶段或实例不重置总计时。阶段限时和总限时以先到者为准。例如，进入评分时已用 32 分钟，就只剩 8 分钟。费用保护仍可提前终止实验。
+
+统一从对应目录的 `run.sh` 启动。新入口也必须执行上述限时。超时立即停止实验，退出码为 124。保留已同步文件，在 `metadata.json` 记录 `timed_out`、`timed_out_phase` 和耗时。解题超时不启动评分，评分超时不把未执行的测试计为通过。到时后只允许留档和清理，核实删除失败须告警。不得自动重试。另行重试须新建目录并重新核算预算。
 
 每个实验实例使用 **4 vCPU、8 GiB 内存、最多 10 GiB 实验磁盘预算**。从仓库根目录读取 [sandbox_resources.json](sandbox_resources.json)。下表记录本账户上一次试跑的结果。
 
@@ -209,4 +213,8 @@ finally:
 
 ## TokenHub 三平台串行验证
 
-[配置矩阵](experiment_matrix.json) 保留 6 个组合，当前停用 Qwen Flash 和 Kimi，另存[原 11 个试跑组合](tokenhub/experiment_matrix.pilot.json)供查阅。每个平台仅执行未停用的组合，全局并发 1。先 Daytona，再 E2B，最后 Docker Cloud。运行说明见 [TokenHub 单题验证](tokenhub/README.md)。执行 `python tokenhub/report.py` 从本地归档重建[实验汇总](/root/SWERPG-Bench-self-check/results/tokenhub.md)，不会启动实验。
+[Harbor 断网解题试验](tokenhub/README.md#harbor-断网解题试验)仅用 Pi 1.4.0 和 DeepSeek V4.1 Flash 1214 运行 `sympy__sympy-26822`。每次启动 Pi 前检查网络，删除解题实例后另建实例评分。常规批次不会自动启用这个模式。
+
+[固定组合清单](SELECTED_MODELS.md)列出了 4 组 Agent 及版本、模型、权重开放情况和请求 ID。调度程序读取[配置矩阵](experiment_matrix.json)。[常规批次](tokenhub/README.md#三平台串行批次)按 Daytona、E2B、Docker Cloud 的顺序串行运行，每个平台 4 组，共 12 次尝试。另可[单独选择 mini-swe-agent 或 Pi](tokenhub/README.md#可选-agent)，各自支持 DeepSeek V4.1 Flash 1214 和 Kimi K2.7 Code。经单独授权，[三平台并行试跑](tokenhub/README.md#三平台并行试跑)可选 OpenCode 配 Kimi，或用 mini-swe-agent、Pi 中的一个搭配 DeepSeek 或 Kimi。
+
+执行 `python tokenhub/report.py` 只读取本地归档，重建当前批次的报告并打印路径。单模型报告保存在 `results/tokenhub-批次号.md`，全量报告保存在 [results/tokenhub.md](/root/SWERPG-Bench-self-check/results/tokenhub.md)。

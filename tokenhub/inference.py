@@ -1,10 +1,14 @@
 # Runs inside the agent sandbox. The coordinator supplies only TokenHub responses.
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
+import sys
 import time
+endpoint=sys.argv[1]
+if endpoint not in ('messages','responses','chat/completions'):
+ raise ValueError('Invalid API endpoint')
 class Handler(BaseHTTPRequestHandler):
  def do_POST(self):
-  if self.path.split('?')[0] not in ('/v1/messages','/v1/responses','/v1/chat/completions'): return self.send_error(404)
+  if self.path.split('?')[0]!='/v1/'+endpoint: return self.send_error(404)
   Path('request.tmp').write_bytes(self.rfile.read(int(self.headers['Content-Length'])))
   Path('request.tmp').replace('request')
   for _ in range(3600):

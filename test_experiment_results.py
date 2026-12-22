@@ -26,7 +26,54 @@ class ArchiveTest(unittest.TestCase):
         self.layout["test_source"] = str(source)
         self.layout["root"] = str(self.root)
         (self.base/"result_layout.json").write_text(json.dumps(self.layout))
-        (self.base/"sandbox_resources.json").write_text('{"attempt_timeout_seconds":1}')
+        self.limits = dict(attempt_timeout_seconds=1, agent_timeout_seconds=1, grading_timeout_seconds=1)
+        (self.base/"sandbox_resources.json").write_text(json.dumps(self.limits))
+
+    def test_phase_deadlines_and_cleanup(self):
+        for phase in ("agent", "grading"):
+            with self.subTest(phase=phase):
+                limits=dict(attempt_timeout_seconds=6,agent_timeout_seconds=4,grading_timeout_seconds=4)
+                limits[phase+"_timeout_seconds"]=1
+                (self.base/"sandbox_resources.json").write_text(json.dumps(limits))
+                script=f"""set -e
+python3 - <<'PY'
+import time
+from run_attempt import stage_timeout
+with stage_timeout('{phase}') as seconds:
+    assert seconds==1
+    time.sleep(4)
+PY
+touch "$ATTEMPT_DIR/should-not-run"
+"""
+                rows=self.attempt("direct",script,124)
+                folder=Path(rows[-1]["path"])
+                data=json.loads((folder/"metadata.json").read_text())
+                self.assertTrue(data["timed_out"])
+                self.assertEqual(data["timed_out_phase"],phase)
+                self.assertEqual(data["attempt_exit_code"],124)
+                self.assertLess(data["attempt_elapsed_seconds"],4)
+                self.assertEqual(data["cleanup"],"not_started")
+                self.assertIn(phase,rows[-1]["reason"])
+                self.assertFalse((folder/"should-not-run").exists())
+                for field,seconds in limits.items():
+                    self.assertEqual(data[field],seconds)
+
+    def test_phase_timer_stops_and_total_still_applies(self):
+        (self.base/"sandbox_resources.json").write_text(json.dumps(dict(self.limits,attempt_timeout_seconds=2)))
+        item,=self.attempt("direct", """python3 - <<'PY'
+import time,os
+from pathlib import Path
+from run_attempt import stage_timeout
+with stage_timeout('agent'):
+    time.sleep(.6)
+with stage_timeout('grading'):
+    time.sleep(.6)
+Path(os.environ['ATTEMPT_DIR'],'both-finished').touch()
+time.sleep(4)
+PY""",124)
+        folder=Path(item['path'])
+        self.assertTrue((folder/'both-finished').exists())
+        self.assertEqual(json.loads((folder/'metadata.json').read_text())['timed_out_phase'],'attempt')
 
     def attempt(self, mode, script, expected, retry=""):
         cwd = self.base/"daytona-codex" if mode=="direct" else Path(tempfile.mkdtemp(dir=self.base))
@@ -106,3 +153,50 @@ echo '{json.dumps(result)}' > results.json"""
             self.assertEqual(len(rows),n)
             self.assertEqual(rows[-1]["exit_code"],7)
             self.assertIn("results.json",rows[-1]["missing"])
+
+    def test_tokenhub_retry_requires_current_combination(self):
+        shutil.copy(Path(__file__).with_name("experiment_matrix.json"),self.base)
+        for agent,model in (("opencode","minimax-m4-standard"),("opencode","kimi-k2-7-code-standard"),
+                            ("codex","kimi-k2-7-code-standard"),
+                            ("opencode","qwen-3-8-flash-standard"),("opencode","glm-5-2-standard"),
+                            ("codex","gk-4-7-standard"),("opencode","gk-4-7-standard")):
+            d=self.root/"incomplete"/"tokenhub-compat"/"data"/agent/"resources"/"docker"/"task"/model
+            d.mkdir(parents=True)
+            (d/"metadata.json").write_text(json.dumps(dict(provider="TokenHub", agent_cli=agent,
+                                                           model=model, cleanup="verified_deleted")))
+        subprocess.run([sys.executable,self.base/"experiment_results.py"],check=True,capture_output=True)
+        pending = [json.loads(s) for s in (self.root/"retry.jsonl").read_text().splitlines()]
+        self.assertEqual([row["run_id"] for row in pending],["kimi-k2-7-code-standard"])
+        for row in pending:
+            self.assertIn("/opencode/",row["path"])
+        self.assertEqual((self.root/"attempts.tsv").read_text().count("已按指示停用"),6)
+
+    def test_optional_agent_archive_and_retry(self):
+        shutil.copy(Path(__file__).with_name("experiment_matrix.json"),self.base)
+        # Only load the temporary copy, with a synthetic test list and local result root.
+        script = """
+import os
+from experiment_results import begin, finalize, read, atomic, refresh
+import json
+for agent, model in [('pi','kimi-k2-7-code-standard'),('mini-swe-agent','deepseek-v4-1-flash-1214-standard')]:
+    os.environ.update(TH_AGENT=agent,TH_MODEL=model,TH_PLATFORM='e2b',RETRY_OF='')
+    first, lock = begin('tokenhub',1800)
+    meta = read(first/'metadata.json')
+    assert meta['agent_cli']==agent and meta['model']==model
+    assert meta['agent_version']==('1.4.0' if agent=='pi' else '2.4.6')
+    assert meta['response_model']==('kimi-k2.7-code' if agent=='pi' else 'deepseek-v4-1-flash-261214')
+    atomic(first/'metadata.json',json.dumps(dict(meta,cleanup='verified_deleted')))
+    assert finalize(first,False)=='incomplete'
+    lock.close()
+    assert any(r['run_id']==first.name and r['ready'] for r in refresh())
+    os.environ['RETRY_OF']=first.name
+    second, lock = begin('tokenhub',1800)
+    assert second.name!=first.name and read(second/'metadata.json')['retry_of']==first.name
+    assert finalize(second,False)=='incomplete'
+    lock.close()
+    assert all(r['run_id']!=first.name for r in refresh())
+"""
+        env={k:v for k,v in os.environ.items() if not k.startswith("TH_")}
+        p=subprocess.run([sys.executable,"-c",script],cwd=self.base,env=env,text=True,capture_output=True)
+        self.assertEqual(p.returncode,0,p.stderr)
+        self.assertEqual(len(list((self.root/"incomplete").rglob("metadata.json"))),4)

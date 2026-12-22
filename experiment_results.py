@@ -32,6 +32,73 @@ def read(path):
 GROUPS = ("FAIL_TO_PASS", "PASS_TO_PASS")
 
 
+def agent_matrix(matrix, agent):
+    """Select an opt-in CLI without changing the four default pairings."""
+    if agent is None:
+        return matrix.copy()
+    models = matrix.get("optional_agents", {}).get(agent)
+    if not models or agent not in matrix["versions"] or len(set(models)) != len(models):
+        raise ValueError("Unknown or invalid optional agent")
+    if any(matrix["models"].get(m) != ["opencode"] for m in models):
+        raise ValueError("Optional agents only support the selected OpenCode models")
+    return dict(matrix, selected_agent=agent, models={m:[agent] for m in models},
+                response_models={m:matrix["response_models"][m] for m in models})
+
+
+def enabled(matrix, agent, model):
+    if agent in matrix.get("optional_agents", {}):
+        matrix = agent_matrix(matrix, agent)
+    return model not in matrix.get("skip_models", []) and agent in matrix.get("models", {}).get(model, [])
+
+
+def parallel_matrix(matrix, model, agent="opencode"):
+    """Limit parallel trials to one explicitly selected pair."""
+    permitted = {("opencode", "kimi-k2-7-code-standard"),
+                 ("mini-swe-agent", "deepseek-v4-1-flash-1214-standard"),
+                 ("mini-swe-agent", "kimi-k2-7-code-standard"),
+                 ("pi", "deepseek-v4-1-flash-1214-standard"),
+                 ("pi", "kimi-k2-7-code-standard")}
+    if ((agent, model) not in permitted or not enabled(matrix, agent, model)
+            or matrix["models"].get(model) != ["opencode"]):
+        raise ValueError("Parallel trial not enabled for this combination")
+    if agent != "opencode":
+        matrix = agent_matrix(matrix, agent)
+    return dict(matrix, selected_model=model, parallel_platforms=True,
+                models={model:[agent]}, response_models={model:matrix["response_models"][model]})
+
+
+def tokenhub_matrix():
+    matrix = read(Path(__file__).with_name("experiment_matrix.json"))
+    agent = os.getenv("TH_AGENT", "opencode")
+    series = os.getenv("TH_SERIES")
+    batch = read(ROOT/"series"/series/"matrix.json") if series else {}
+    harbor = os.getenv("TH_HARBOR") == "1"
+    if bool(batch.get("harbor")) != harbor:
+        raise ValueError("Harbor setting differs from campaign")
+    if harbor and (not series or batch.get("parallel_platforms") or agent != "pi"
+                   or batch.get("selected_model") != "deepseek-v4-1-flash-1214-standard"):
+        raise ValueError("Invalid Harbor pilot")
+    if os.getenv("TH_PARALLEL_PLATFORMS") == "1":
+        matrix = parallel_matrix(matrix, os.environ["TH_MODEL"], agent)
+        if (not series or os.getenv("RETRY_OF") or series != (ROOT/"tokenhub-current").read_text().strip()
+                or batch != matrix):
+            raise ValueError("Configuration differs from parallel campaign")
+    elif agent in matrix.get("optional_agents", {}):
+        if batch.get("parallel_platforms"):
+            # An explicit retry runs alone under the exclusive lock.
+            if not os.getenv("RETRY_OF") or batch != parallel_matrix(matrix, os.environ["TH_MODEL"], agent):
+                raise ValueError("Configuration differs from parallel campaign")
+        matrix = agent_matrix(matrix, agent)
+        if series and not batch.get("parallel_platforms"):
+            if (batch.get("selected_agent") != agent
+                    or batch.get("selected_model", os.environ["TH_MODEL"]) != os.environ["TH_MODEL"]
+                    or batch.get("models") != matrix["models"] or batch.get("versions") != matrix["versions"]
+                    or batch.get("response_models") != matrix["response_models"]
+                    or batch.get("instance_id") != matrix["instance_id"]):
+                raise ValueError("Configuration differs from selected agent campaign")
+    return matrix
+
+
 def expected_tests(instance):
     with Path(LAYOUT["test_source"]).open() as source:
         for line in source:
@@ -52,9 +119,12 @@ def expected_tests(instance):
 
 
 def grading_error(folder):
+    meta = read(folder/"metadata.json")
+    if meta.get("timed_out_phase") in ("agent", "grading"):
+        return "phase timeout"
     if not all((folder/f).is_file() for f in LAYOUT["files"]):
         return "missing artifacts"
-    tests = read(folder/"metadata.json").get("expected_tests")
+    tests = meta.get("expected_tests")
     if (not isinstance(tests,dict) or not any(tests.get(k) for k in GROUPS)
             or any(not isinstance(tests.get(k),list) or
                    not all(isinstance(n,str) and n for n in tests[k]) for k in GROUPS)):
@@ -141,6 +211,8 @@ def recover():
 
 
 def reason(folder, meta):
+    if meta.get("timed_out_phase") in ("agent", "grading"):
+        return meta.get("failure") or meta["timed_out_phase"] + " timeout"
     if meta.get("timed_out"):
         return "timeout"
     if meta.get("failure"):
@@ -156,7 +228,7 @@ def reason(folder, meta):
         if "401 Client Error: Unauthorized for url: https://public-api.docker.com/" in text:
             return "Docker management HTTP 401"
         if re.search(r"^agent [0-9]+ 124 ",text,re.M):
-            return "agent command timed out (1500s)"
+            return f"agent command timed out ({meta.get('agent_timeout_seconds',1500)}s)"
         error = re.search(r"^(probe|agent) ([45]\d\d) set\(\)",text,re.M)
         if error:
             return f"TokenHub HTTP {error[2]} during {error[1]}"
@@ -176,7 +248,7 @@ def refresh():
         old = read(ROOT / "retry_history.json")
         marker = ROOT / "tokenhub-current"
         current = marker.read_text().strip() if marker.exists() else None
-        excluded=read(Path(__file__).with_name("experiment_matrix.json")).get("skip_models",[])
+        matrix = read(Path(__file__).with_name("experiment_matrix.json"))
         records = []
         children = {}
         for state in LAYOUT["states"]:
@@ -193,7 +265,8 @@ def refresh():
             detail = ""
             if state == "incomplete" and current and m.get("provider")=="TokenHub" and m.get("series")!=current:
                 detail = reason(folder, m) + " | 历史批次"
-            elif state=="incomplete" and m.get("provider")=="TokenHub" and m.get("model") in excluded:
+            elif state=="incomplete" and m.get("provider")=="TokenHub" and not enabled(
+                    matrix, m.get("agent_cli"), m.get("model")):
                 detail=reason(folder,m)+" | 已按指示停用"
             elif state == "incomplete":
                 detail = reason(folder, m)
@@ -221,7 +294,7 @@ def refresh():
         return pending
 
 
-def begin(mode, limit):
+def begin(mode, limit, *, agent_timeout_seconds=None, grading_timeout_seconds=None):
     direct = mode == "direct"
     now = dt.datetime.now(dt.timezone.utc)
     fields = dict(experiment="dockerhub-direct" if direct else "cloud-platform-pilot",
@@ -231,17 +304,26 @@ def begin(mode, limit):
                   platform="daytona" if direct else mode, instance_id="sympy__sympy-26822",
                   run_id=now.strftime("%Y%m%dT%H%M%S%fZ--")+uuid.uuid4().hex,
                   started_at=now.isoformat(), attempt_timeout_seconds=limit)
+    if agent_timeout_seconds is not None:
+        fields.update(agent_timeout_seconds=agent_timeout_seconds, grading_timeout_seconds=grading_timeout_seconds)
     if mode == "tokenhub":
-        matrix = read(Path(__file__).with_name("experiment_matrix.json"))
+        matrix = tokenhub_matrix()
         agent, model, platform = (os.environ[k] for k in ("TH_AGENT","TH_MODEL","TH_PLATFORM"))
-        if model in matrix.get("skip_models",[]) or agent not in matrix["models"][model] or platform not in ("daytona","docker","e2b"):
+        if model in matrix.get("skip_models",[]) or agent not in matrix["models"].get(model,[]) or platform not in ("daytona","docker","e2b"):
             raise ValueError("Unsupported combination")
         if os.getenv("TH_SERIES"):
             fields.update(series=os.environ["TH_SERIES"],position=int(os.environ["TH_POSITION"]))
+            campaign = read(ROOT / "series" / fields["series"] / "matrix.json")
+            if campaign.get("parallel_platforms"):
+                if campaign.get("selected_model") != model or campaign["instance_id"] != matrix["instance_id"]:
+                    raise ValueError("Configuration differs from parallel campaign")
+                fields["parallel_platforms"] = True
         fields.update(experiment=matrix["experiment"], provider=matrix["provider"], platform=platform,
                       agent=agent+"-"+matrix["versions"][agent], agent_cli=agent,
                       agent_version=matrix["versions"][agent], model=model, instance_id=matrix["instance_id"],
                       response_model=matrix["response_models"][model])
+        if os.getenv("TH_HARBOR") == "1":
+            fields.update(harbor=True, network_mode="no-network")
     fields["expected_tests"] = expected_tests(fields["instance_id"])
     if not direct and mode != "tokenhub":
         fields["workspace"] = str(Path.cwd())
@@ -255,6 +337,8 @@ def begin(mode, limit):
         source = next((r for r in refresh() if r["run_id"] == parent and r["ready"]), None)
         if not source or Path(source["path"]).relative_to(ROOT/"incomplete").parent != folder.relative_to(ROOT/"running").parent:
             raise ValueError("Retry unavailable or configuration differs")
+        if read(Path(source["path"])/"metadata.json").get("harbor") != fields.get("harbor"):
+            raise ValueError("Cannot change Harbor isolation on retry")
         fields["retry_of"] = parent
     folder.mkdir(mode=0o700, parents=True, exist_ok=False)
     owner = (folder/".owner.tmp").open("x")
@@ -307,13 +391,15 @@ if __name__ == "__main__":
         experiment,_,agent,_,platform,_,_=folder.relative_to(ROOT/"incomplete").parts
         if experiment=="tokenhub-compat":
             metadata = read(folder/"metadata.json")
-            models = read(Path(__file__).with_name("experiment_matrix.json"))["models"]
-            if metadata.get("agent_cli") not in models.get(metadata.get("model"), []):
+            matrix = read(Path(__file__).with_name("experiment_matrix.json"))
+            if not enabled(matrix, metadata.get("agent_cli"), metadata.get("model")):
                 continue
             prefix = ""
             if metadata.get("series"):
                 prefix = "TH_SERIES="+shlex.quote(metadata["series"])+" TH_POSITION="+str(int(metadata["position"]))+" "
             command = prefix + "bash " + shlex.quote(str(Path(__file__).resolve().parent/"tokenhub/run.sh")) + " " + shlex.join([platform,read(folder/"metadata.json")["agent_cli"],read(folder/"metadata.json")["model"]])
+            if metadata.get("harbor"):
+                command += " --harbor"
         elif experiment=="dockerhub-direct":
             runner=next((k for k,v in DIRECT.items() if agent.split("--")[0]==v),None)
             if not runner:

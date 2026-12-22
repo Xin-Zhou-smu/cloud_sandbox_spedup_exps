@@ -1,0 +1,12 @@
+{
+  "providers": {
+    "tokenhub": {
+      "baseUrl": "http://127.0.0.1:18431/v1",
+      "apiKey": "$LOCAL_PROXY_TOKEN",
+      "models": [
+        {"id": "deepseek-v4-1-flash-1214-standard", "api": "openai-responses"},
+        {"id": "kimi-k2-7-code-standard", "api": "openai-completions"}
+      ]
+    }
+  }
+}

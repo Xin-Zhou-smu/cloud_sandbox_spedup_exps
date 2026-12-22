@@ -1,0 +1,18 @@
+{
+  "deepseek-v4-1-flash-1214-standard": {
+    "source": "LiteLLM 1.106.6 tencent/deepseek-v4.1-flash",
+    "per_token_usd": {
+      "input_cost_per_token": 0.0000003,
+      "output_cost_per_token": 0.0000012,
+      "cache_read_input_token_cost": 0.000000006
+    }
+  },
+  "kimi-k2-7-code-standard": {
+    "source": "LiteLLM 1.106.6 moonshot/kimi-k2.7-code",
+    "per_token_usd": {
+      "input_cost_per_token": 0.00000095,
+      "output_cost_per_token": 0.000004,
+      "cache_read_input_token_cost": 0.00000019
+    }
+  }
+}

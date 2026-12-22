@@ -5,7 +5,13 @@
   "versions": {
     "claude-code": "2.1.316",
     "codex": "0.166.0",
-    "opencode": "2.2.5"
+    "opencode": "2.2.5",
+    "mini-swe-agent": "2.4.6",
+    "pi": "1.4.0"
+  },
+  "optional_agents": {
+    "mini-swe-agent": ["deepseek-v4-1-flash-1214-standard", "kimi-k2-7-code-standard"],
+    "pi": ["deepseek-v4-1-flash-1214-standard", "kimi-k2-7-code-standard"]
   },
   "models": {
     "ac-ultra-5-5-standard": [
@@ -17,12 +23,6 @@
     "deepseek-v4-1-flash-1214-standard": [
       "opencode"
     ],
-    "qwen-3-8-flash-standard": [
-      "opencode"
-    ],
-    "minimax-m4-standard": [
-      "opencode"
-    ],
     "kimi-k2-7-code-standard": [
       "opencode"
     ]
@@ -31,12 +31,10 @@
     "ac-ultra-5-5-standard": "claude-opus-5-5",
     "og-6-2-astra-standard": "gpt-6.2-astra",
     "deepseek-v4-1-flash-1214-standard": "deepseek-v4-1-flash-261214",
-    "qwen-3-8-flash-standard": "qwen3.8-flash",
-    "minimax-m4-standard": "MiniMax-M4",
     "kimi-k2-7-code-standard": "kimi-k2.7-code"
   },
   "skip_models": [
     "qwen-3-8-flash-standard",
-    "kimi-k2-7-code-standard"
+    "glm-5-2-standard"
   ]
 }

@@ -1,4 +1,5 @@
-"""Run a single cloud experiment under one monotonic deadline."""
+"""Enforce phase limits inside the single monotonic attempt deadline."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,53 @@ import shutil
 from experiment_results import begin, finalize, collect_pilot, read
 
 CONFIG = Path(__file__).with_name("sandbox_resources.json")
+
+
+def time_limits(config):
+    limits = {}
+    for phase, maximum in (("attempt", 2400), ("agent", 1800), ("grading", 600)):
+        key = phase + "_timeout_seconds"
+        seconds = config[key]
+        if type(seconds) is not int or not 0 < seconds <= maximum:
+            raise ValueError("Invalid " + key)
+        limits[key] = seconds
+    return limits
+
+
+def sandbox_lifetime(phase, *, minutes=False, reserve=0):
+    """Bound a new instance or connection by the original attempt deadline."""
+    remaining = int(float(os.environ["ATTEMPT_DEADLINE"]) - time.monotonic()) - reserve
+    if phase == "test":
+        meta = read(Path(os.environ["ATTEMPT_DIR"])/"metadata.json")
+        remaining = min(remaining, meta["grading_timeout_seconds"])
+    value = remaining // 60 if minutes else remaining
+    if value < 1:
+        raise SystemExit(124)
+    return value
+
+
+@contextmanager
+def stage_timeout(phase):
+    """Interrupt blocking SDK calls too. The supervisor's total timer keeps running."""
+    meta = Path(os.environ["ATTEMPT_DIR"])/"metadata.json"
+    seconds = read(meta)[phase + "_timeout_seconds"]
+
+    def expire(signum, frame):
+        raise SystemExit(124)
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    started = time.monotonic()
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield seconds
+    except SystemExit as exc:
+        if exc.code == 124:
+            update(meta, timed_out_phase=phase, failure=f"{phase} timed out ({seconds}s)",
+                   phase_elapsed_seconds=round(time.monotonic() - started, 3))
+        raise
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def update(path, **fields):
@@ -54,26 +102,30 @@ def cleanup_single(platform):
 
 
 def main(mode, script):
-    limit = json.loads(CONFIG.read_text())["attempt_timeout_seconds"]
-    if not isinstance(limit, int) or not 0 < limit <= 1800:
-        raise ValueError("Invalid attempt_timeout_seconds")
+    limits = time_limits(json.loads(CONFIG.read_text()))
+    limit = limits["attempt_timeout_seconds"]
     direct = mode == "direct"
     pilot = not direct and mode != "tokenhub"
     if pilot and Path("metadata.json").exists():
         raise FileExistsError("Use a fresh run directory")
-    folder, owner = begin(mode, limit)
+    folder, owner = begin(mode, limit, agent_timeout_seconds=limits["agent_timeout_seconds"],
+                          grading_timeout_seconds=limits["grading_timeout_seconds"])
     meta = folder/"metadata.json"
     os.environ["ATTEMPT_DIR"] = str(folder)
+    # The platform-specific workers also import stage_timeout from this directory.
+    os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(CONFIG.parent), os.getenv("PYTHONPATH"))))
     if pilot:
         shutil.copyfile(meta, "metadata.json")
     started = time.monotonic()
+    deadline = started + limit
+    os.environ["ATTEMPT_DEADLINE"] = str(deadline)
     proc = subprocess.Popen(["bash", "-euo", "pipefail", "-c", script],
                             start_new_session=True, pass_fds=(owner.fileno(),))
     timed_out = False
     try:
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.default_int_handler)
-        code = proc.wait(timeout=limit)
+        code = proc.wait(timeout=max(0,deadline-time.monotonic()))
     except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
         timed_out = isinstance(exc, subprocess.TimeoutExpired)
         code = 124 if timed_out else 130
@@ -83,7 +135,9 @@ def main(mode, script):
 
     elapsed = time.monotonic() - started
     try:
-        update(meta, attempt_timeout_seconds=limit, timed_out=timed_out,
+        if timed_out:
+            update(meta, timed_out_phase="attempt")
+        update(meta, attempt_timeout_seconds=limit, timed_out=code == 124,
                attempt_exit_code=code, attempt_elapsed_seconds=round(elapsed, 3))
         if mode == "tokenhub":
             subprocess.run([sys.executable, str(Path(__file__).parent/"tokenhub/job.py"), "finish"], check=True,pass_fds=(owner.fileno(),))

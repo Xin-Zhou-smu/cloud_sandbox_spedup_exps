@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+runtime=$(CDPATH= cd -- "$(dirname "$0")/../python" && pwd)
+export MSWEA_CONFIGURED=1 LITELLM_LOCAL_MODEL_COST_MAP=True
+exec "$runtime/bin/python3" -I -B "$runtime/bin/mini" "$@"

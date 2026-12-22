@@ -1,0 +1,27 @@
+schema_version = "1.4"
+
+[metadata]
+base_commit = "ea8151cb31e3a2277385acef7133424c9095b77a"
+prompt_sha256 = "aabc6c96bab75e0918ef6f532c775f9220b3f2a16762a6b5d72ad5b827555953"
+
+[metadata.offline_files]
+"repo.tgz" = "65bda5c2191b5820cc6aa0375639e7df0db2a6cac1bba56c43d44f09dbc0c979"
+"python.tgz" = "8e5d3c53cc664ea512ae377070eb74ece61372348e4c1b8c7fe3f26643c16491"
+"runtime.tgz" = "8f306bd7d53fe756318c176ad8fa64d7f9ce8205b04710857ef532b1a178bd27"
+"python-e2b" = "f8fc5efb4d2dcb39f1b7f7010045df09b1120ec92254a20e69e69f8ca5561d89"
+
+[agent]
+timeout_sec = 1800
+
+[environment]
+docker_image = "xinzhou1997/swe_rpg_unified_v2@sha256:7ac92f4b7eb995722a2413afd55ff026c86ef12d6b6a866b31dc1528b96052ef"
+network_mode = "no-network"
+cpus = 4
+memory_mb = 8192
+storage_mb = 10240
+workdir = "/testbed"
+
+[environment.healthcheck]
+command = "PATH=/usr/local/bin:/usr/bin:/bin python3 /tmp/check_offline.py > /tmp/network-check.json"
+timeout_sec = 35
+retries = 1

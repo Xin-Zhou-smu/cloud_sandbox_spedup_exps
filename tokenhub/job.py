@@ -1,5 +1,6 @@
 """Single fixed SymPy smoke test, one fresh workspace per attempt."""
 import datetime as dt
+import asyncio
 import hashlib
 import json
 import os
@@ -16,13 +17,14 @@ from dotenv import dotenv_values
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent
 sys.path.insert(0,str(ROOT))
-from experiment_results import ROOT as results, read, atomic, refresh, LAYOUT
-from run_attempt import cleanup_single
+from experiment_results import ROOT as results, read, atomic, refresh, LAYOUT, tokenhub_matrix
+from run_attempt import cleanup_single, sandbox_lifetime, stage_timeout
+from tokenhub import clients, protocol
 base=results.parent
 work=Path.cwd()
 out=Path(os.environ.get("ATTEMPT_DIR","."))
 platform,agent,model=(os.environ[x] for x in ("TH_PLATFORM","TH_AGENT","TH_MODEL"))
-matrix=read(ROOT/"experiment_matrix.json")
+matrix=tokenhub_matrix()
 cfg=read(ROOT/"sandbox_resources.json")
 if model in matrix.get('skip_models',[]) or agent not in matrix['models'].get(model,[]) or platform not in ('daytona','docker','e2b'):
     raise ValueError('Combination not enabled in experiment_matrix.json')
@@ -31,12 +33,24 @@ creds=dotenv_values(Path.home()/'.config/cloud-sandbox/credentials.env')
 token=Path('/root/.env.tokenhub').read_text().strip()
 endpoint='messages' if agent=='claude-code' else 'responses'
 adapter=HERE/'adapters'/f'{agent}--{model}.json'
-if adapter.exists():
+optional=agent in clients.OPTIONAL
+if optional:
+    rule,client_files=clients.settings(agent,model)
+    endpoint=rule['endpoint']
+elif adapter.exists():
     endpoint=read(adapter)['endpoint']
-spec=read(ROOT/'agent_dist/manifest.json')['agents'][agent]
+manifest=clients.STAGED/'manifest.json' if optional else ROOT/'agent_dist/manifest.json'
+spec=read(manifest)['agents'][agent]
+package_sha256=spec['package_sha256'] if optional else spec['sha256']
 assert matrix['versions'][agent]==spec['version']
 archive=ROOT/'agent_dist'/agent/spec['version']/'linux-x64/package.tgz'
 meta=out/'metadata.json'
+harbor=os.getenv('TH_HARBOR')=='1'
+if harbor and sys.argv[1] in ('preflight','setup','solve'):
+    from tokenhub import harbor_solver
+    task=harbor_solver.load_task(matrix['instance_id'],cfg,base,platform)
+    solver=harbor_solver.environment(task,out,platform,cfg)
+
 def save(**data):
     atomic(meta,json.dumps({**read(meta),**data},indent=2))
 
@@ -51,11 +65,21 @@ def budget():
     if platform=='daytona':
         import check
         if sys.argv[1]=='preflight':check.budget()
-        elif sys.argv[1]=='solve':
+        elif sys.argv[1] in ('solve','grade'):
             from active import checkcost
             checkcost()
 
 def preflight():
+    if sys.argv[2:]==['--parallel-platforms']:
+        folder=results/'series'/os.environ['TH_SERIES']
+        batch=read(folder/'matrix.json')
+        position=('daytona','e2b','docker').index(platform)+1
+        if (not batch.get('parallel_platforms') or batch.get('selected_model')!=model
+                or batch.get('models')!={model:[agent]} or batch['instance_id']!=matrix['instance_id']
+                or batch['response_models'][model]!=matrix['response_models'][model]
+                or batch['versions'][agent]!=matrix['versions'][agent]
+                or int(os.environ['TH_POSITION'])!=position or (folder/'STOP').exists()):
+            raise ValueError('Check parallel campaign')
     refresh()
     for path in results.glob('*/*/*/*/*/*/*/*/metadata.json'):
         m=read(path)
@@ -77,7 +101,16 @@ def preflight():
         sys.path.insert(0,str(base/'docker-single'))
         import common
         if common.r.json()['total_count']:raise RuntimeError('Docker in use')
-    assert hashlib.file_digest(archive.open('rb'),'sha256').hexdigest()==spec['sha256']
+        if harbor:
+            response=common.s.get('https://public-api.docker.com/v0/features',timeout=12)
+            response.raise_for_status()
+            actions=response.json()['actions']
+            if ('policy_ids' not in actions['sandbox.create']['inputs'] or
+                    not all(actions[k]['served'] for k in ('policy.create','policy.delete','networkpolicy.get'))):
+                raise RuntimeError('Docker Cloud network policy unavailable')
+    with archive.open('rb') as f:
+        if hashlib.file_digest(f,'sha256').hexdigest()!=package_sha256:
+            raise ValueError('CLI archive checksum mismatch')
     print('preflight OK',platform,agent,model)
 
 if sys.argv[1]=='preflight':
@@ -104,10 +137,7 @@ def start(phase):
     if day:
         import active
         b=active.create(phase)
-        m=read(meta)
-        ttl=int((dt.datetime.fromisoformat(m['started_at']).timestamp()+m['attempt_timeout_seconds']-time.time()-15)//60)
-        if ttl>0:
-            b.set_ttl(ttl,request_timeout=15)
+        b.set_ttl(sandbox_lifetime(phase,minutes=True,reserve=15),request_timeout=15)
     else:
         import common
         b=common.start(phase)
@@ -122,6 +152,10 @@ def run(b,cmd,t=60):
 
 def prepare(b):
     print(run(b,'df -Pk .; cd /tmp; df -Pk .'))
+    if harbor:
+        free=int(run(b,"df -Pk /tmp | awk 'END {print $4}'"))
+        if min(free,cfg['per_sandbox']['disk_budget_gib']*1024**2)<1024**2:
+            raise RuntimeError('Less than 1 GiB for offline SymPy setup')
     if day:
         from setup import clean
         print(clean(b))
@@ -135,19 +169,45 @@ def setup():
     save(workspace_path=str(work),resource_config=cfg['per_sandbox'],image=(work/'image.txt').read_text().strip(),
          baseline='ea8151cb31e3a2277385acef7133424c9095b77a',cli_sha256=spec['executable_sha256'],
          inference='TokenHub /v1/'+endpoint,agent_cli=agent,adapter='native',setup_start=time.time())
-    if adapter.exists():
+    if optional:
+        atomic(out/'adapter.json',json.dumps(rule,indent=2))
+        for name,data in client_files.items():
+            atomic(out/name,data)
+        save(adapter='adapter.json',package_sha256=package_sha256)
+    elif adapter.exists():
         shutil.copy(adapter,out/'adapter.json')
         save(adapter=adapter.name)
+    if harbor:
+        if task.config.metadata['base_commit']!=read(meta)['baseline']:
+            raise ValueError('Unexpected Harbor baseline')
+        shutil.copy(harbor_solver.TASK/'task.toml',out/'task.toml')
+        shutil.copy(HERE/'check_offline.py',out/'check_offline.py')
+        shutil.copy(HERE/'solver_guard.c',out/'solver_guard.c')
+        save(harbor_version=harbor_solver.VERSION,harbor_environment=solver.type(),
+             solver_guard_sha256=harbor_solver.build_guard(work/'solver-guard'),
+             network_control={'daytona':'network_block_all','e2b':'allow_internet_access=false',
+                              'docker':'attached_sandboxes deny TCP/UDP'}[platform])
     if day:runpy.run_path(str(work/'init.py'),run_name='__main__')
     save(agent_created=time.time())
-    b=start('agent')
+    if harbor:
+        asyncio.run(solver.start())
+        b=solver.box
+    else:
+        b=start('agent')
     prepare(b)
-    b.fs.upload_file(str(archive),'/tmp/cli.tgz',timeout=180)
-    dest='/tmp/package/'+spec['executable']
-    extract={'codex':'tar xzf cli.tgz --strip-components=3 -C package package/vendor/x86_64-unknown-linux-musl',
-             'claude-code':'tar xzf cli.tgz --strip-components=1 -C package/bin package/claude',
-             'opencode':'tar xzf cli.tgz package/bin/opencode'}[agent]
-    print(run(b,f"""set -e
+    if harbor:
+        save(solver_tree=run(b,'cd /testbed && git rev-parse HEAD^{tree}'))
+        asyncio.run(solver.upload_file(archive,'/tmp/cli.tgz'))
+    else:
+        b.fs.upload_file(str(archive),'/tmp/cli.tgz',timeout=180)
+    if optional:
+        print(run(b,clients.install_command(agent,spec),180))
+    else:
+        dest='/tmp/package/'+spec['executable']
+        extract={'codex':'tar xzf cli.tgz --strip-components=3 -C package package/vendor/x86_64-unknown-linux-musl',
+                 'claude-code':'tar xzf cli.tgz --strip-components=1 -C package/bin package/claude',
+                 'opencode':'tar xzf cli.tgz package/bin/opencode'}[agent]
+        print(run(b,f"""set -e
 cd /tmp
 echo '{spec["sha256"]}  cli.tgz' |sha256sum -c -
 mkdir -p package/bin
@@ -158,9 +218,23 @@ DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=true {dest} --version |grep -F
 df -Pk /testbed""",120))
     if day:
         run(b,'set -e; id solver >/dev/null 2>&1 || useradd -m solver; chown -R solver:solver /testbed')
+    if harbor:
+        asyncio.run(solver.install_guard(work/'solver-guard'))
+        local=asyncio.run(solver.exec("python -m pytest -q sympy/core/tests/test_basic.py::test_structure"))
+        atomic(out/'offline-pytest.log',local.stdout)
+        if local.return_code:
+            raise RuntimeError('Offline repository smoke test failed')
+    if optional:
+        for name,data in client_files.items():
+            dst=clients.config_path(name)
+            b.fs.upload_file(data.encode(),dst)
+            run(b,'chmod 644 '+dst)
+        if day:
+            run(b,'chown solver:solver /tmp/cli-probe /tmp/pi-config')
     files=['inference.py']
     if agent=='opencode':
         files+=['oc.json']
+    if agent=='opencode' or optional:
         b.fs.upload_file(str(ROOT/'agent_dist/codex/0.166.0/linux-x64/codex-path/rg'),'/tmp/package/bin/rg')
         run(b,'chmod 755 /tmp/package/bin/rg')
     if agent=='codex':
@@ -179,11 +253,14 @@ df -Pk /testbed""",120))
         run(b,'chmod 644 /tmp/'+name)
     if agent=='codex':
         run(b,('runuser -u solver -- ' if day else '')+"sh -ec 'mkdir -p ~/.codex; cp /tmp/config.toml ~/.codex/config.toml'")
-    print(run(b,'cd /tmp; nohup python3 /tmp/inference.py </dev/null >server.log 2>&1 &'))
+    print(run(b,'cd /tmp; nohup python3 /tmp/inference.py '+shlex.quote(endpoint)+' </dev/null >server.log 2>&1 &'))
 
 def relay(b,label):
     req=json.loads(b.fs.download_file('/tmp/request'))
     if req.get('model')!=model:raise ValueError('unexpected request model '+str(req.get('model')))
+    if harbor and (any(t.get('type')!='function' for t in req.get('tools',[]))
+                   or req.get('previous_response_id') or req.get('conversation')):
+        raise ValueError('Offline solver permits only local tools and a fresh conversation')
     if (out/'adapter.json').exists():
         rule=read(out/'adapter.json')
         assert (rule['agent'],rule['model'],rule['endpoint'])==(agent,model,endpoint)
@@ -202,34 +279,26 @@ def relay(b,label):
     raw=r.content
     if token.encode() in raw:raise ValueError('credential in response')
     stream=bool(req.get('stream'))
-    events=[json.loads(l[5:]) for l in raw.splitlines() if l.startswith(b'data:') and l[5:].strip().startswith(b'{')]
-    if not stream and r.ok and raw.lstrip().startswith(b'{'):events=[r.json()]
-    objects=[v for x in events for v in (x,x.get('message'),x.get('response')) if isinstance(v,dict)]
-    names={x['model'] for x in objects if x.get('model')}
-    usage={}
-    for x in objects:
-        if isinstance(x.get('usage'),dict):usage.update(x['usage'])
-    last=events[-1].get('type') if events else None
-    if endpoint=='chat/completions' and events and raw.rstrip().endswith(b'data: [DONE]'):
-        if any(c.get('finish_reason') in ('stop','tool_calls') for e in events for c in e.get('choices',[])):
-            last='chat.completed'
+    names,usage,last=protocol.inspect_response(endpoint,stream,raw)
     row=dict(time=time.time(),stage=label,model=model,returned=sorted(names),endpoint=endpoint,
              status=r.status_code,stream=stream,last=last,usage=usage)
     with (out/'api.jsonl').open('a') as f:print(json.dumps(row),file=f)
     print(label,r.status_code,names,stream,last,len(raw),flush=True)
-    if not r.ok or not events or last in ('error','response.failed'):
-        print('provider error',raw[-500:].decode(errors='replace') if not events else str(events[-1].get('error'))[:400])
-        save(failure=f'TokenHub HTTP {r.status_code}, {last or "no completion event"}')
-        raise RuntimeError('TokenHub did not complete request')
-    allowed={model,matrix['response_models'][model]}-{'pending'}
-    if not names or not names<=allowed:raise ValueError('unexpected response model '+str(names))
-    if stream and last!={'messages':'message_stop','responses':'response.completed','chat/completions':'chat.completed'}[endpoint]:
-        raise ValueError(last)
+    try:
+        if r.status_code!=200:
+            raise RuntimeError('TokenHub HTTP '+str(r.status_code))
+        protocol.verify_response(endpoint,model,matrix['response_models'][model],names,last)
+    except (RuntimeError,ValueError):
+        save(failure=f'TokenHub HTTP {r.status_code}, {last or "no completion event"}, returned={sorted(names)}')
+        if r.status_code!=200 or last in ('error','response.failed'):
+            print('provider error',raw[-500:].decode(errors='replace'))
+        raise
     b.fs.upload_file(raw,'/tmp/answer.tmp')
     run(b,'cd /tmp; rm request; mv answer.tmp answer')
 
-def stage(b,label,prompt):
-    b.fs.upload_file(prompt.encode(),'/tmp/question-'+label)
+def cli_command(label,seconds):
+    if optional:
+        return clients.command(agent,model,spec,label,day,seconds,guard=harbor_solver.GUARD if harbor else None)
     exe='/tmp/package/'+spec['executable']
     env='LOCAL_PROXY_TOKEN=local-only'
     if agent=='claude-code':
@@ -242,15 +311,34 @@ def stage(b,label,prompt):
         args=f'run --standalone --auto --format json --model tokenhub/{model} "$(cat /tmp/question)"'
     prefix='runuser -u solver -- env -i HOME=/home/solver' if day else 'env -i HOME="$HOME"'
     path='/tmp/package/bin:/tmp/package/codex-path:'+('' if day else '/tmp/py/bin:')+'/usr/local/bin:/usr/bin:/bin'
-    cmd=f'cd /testbed; {prefix} PATH={path} {env} timeout -k 8 1500 {exe} {args} >/tmp/{label}.jsonl 2>/tmp/{label}.err; echo $? >/tmp/done'
-    cmd=cmd.replace('/tmp/question','/tmp/question-'+label)
+    cmd=f'cd /testbed; {prefix} PATH={path} {env} timeout -k 8 {seconds} {exe} {args} >/tmp/{label}.jsonl 2>/tmp/{label}.err; echo $? >/tmp/done'
+    return cmd.replace('/tmp/question','/tmp/question-'+label)
+
+def stage(b,label,prompt,seconds):
+    b.fs.upload_file(prompt.encode(),'/tmp/question-'+label)
+    run(b,'chmod 644 /tmp/question-'+label)
+    cmd=cli_command(label,seconds)
     atomic(out/(label+'.command'),cmd)
     run(b,'cd /tmp; rm -f done; nohup bash -c '+shlex.quote(cmd)+' </dev/null >bg 2>&1 &')
     def take(ext):
         data=b.fs.download_file('/tmp/'+label+ext)
         if any(v.encode() in data for v in [token,*creds.values()] if v and len(v)>16):raise ValueError('credential in output')
+        if ext=='.traj.json':
+            # Only publish complete snapshots. mini rewrites this file after each step.
+            messages=clients.mini_trace(data)
+            atomic(out/(label+'.jsonl'),messages.decode())
+            atomic(out/(label+ext),data.decode())
+            return data
         (out/(label+ext)).write_bytes(data)
         return data
+    def sync(final=False):
+        if agent!=clients.MINI:
+            return take('.jsonl')
+        take('.stdout')
+        # mini has no trajectory until it has processed its first response.
+        if calls or final:
+            return take('.traj.json')
+    calls=0
     check=0
     last_backup=time.monotonic()
     try:
@@ -268,21 +356,36 @@ def stage(b,label,prompt):
                 except Exception as exc:
                     print('intermediate diff unavailable',type(exc).__name__)
             if state=='request':
-                take('.jsonl')
+                sync()
                 relay(b,label)
-    finally:
-        raw=take('.jsonl')
+                calls+=1
+    except Exception:
+        try:
+            take('.err')
+            sync()
+        except Exception as exc:
+            print('incomplete stage archive',type(exc).__name__)
+        raise
+    rc=int(run(b,'cat /tmp/done'))
+    try:
         err=take('.err')
+        raw=sync(final=True)
+    finally:
+        if rc==124:
+            save(failure=f'{label} command timed out ({seconds}s)',command_timed_out=True,timed_out_phase=label)
+            sys.exit(124)
+    if optional:
+        if rc or not calls:
+            raise RuntimeError(f'{label} exited {rc} after {calls} calls')
+        count=clients.validate(agent,model,label,raw,spec['version'])
+        print(label,count,rc,'verified',calls,'requests')
+        return count
     lines=[json.loads(s) for s in raw.splitlines()]
     last=lines[-1] if lines else {}
-    print(label,len(lines),run(b,'cat /tmp/done'),err[-160:],last.get('type'))
+    print(label,len(lines),rc,err[-160:],last.get('type'))
     ok={'claude-code':last.get('type')=='result' and not last.get('is_error'),
         'codex':last.get('type')=='turn.completed',
         'opencode':last.get('type')=='step_finish' and last.get('part',{}).get('reason')=='stop'}
-    rc=int(run(b,'cat /tmp/done'))
-    if rc==124:
-        save(failure=label+' command timed out (1500s)',command_timed_out=True)
-        sys.exit(124)
     if not ok[agent] or rc:raise RuntimeError(label)
     if label=='probe' and not any('OK' in str(x.get('result',''))+str(x.get('part',{}).get('text',''))+str(x.get('item',{}).get('text','')) for x in lines):
         raise RuntimeError('probe mismatch')
@@ -308,26 +411,59 @@ def solve():
             enable(common.s,common.keys)
         b=common.existing('agent')
         if platform=='e2b':
-            m=read(meta)
-            seconds=int(dt.datetime.fromisoformat(m['started_at']).timestamp()+m['attempt_timeout_seconds']-time.time()-12)
-            if seconds<=0:raise TimeoutError('attempt deadline')
-            b.s.set_timeout(seconds)
-    stage(b,'probe','Reply with only OK. Do not use tools.')
-    prompt=(base/'daytona-single/prompt.txt').read_text()
+            b.s.set_timeout(sandbox_lifetime('agent',reserve=12))
+    if harbor:
+        solver.bind(b)
+        if (out/'task.toml').read_bytes()!=(harbor_solver.TASK/'task.toml').read_bytes():
+            raise ValueError('Harbor task changed after setup')
+        verify_network('probe')
+    stage(b,'probe',clients.PROBE if agent==clients.MINI else 'Reply with only OK. Do not use tools.',1500)
+    if harbor:
+        verify_network('agent')
+    prompt=task.instruction if harbor else (base/'daytona-single/prompt.txt').read_text()
     atomic(out/'prompt.txt',prompt)
     save(agent_start=time.time(),prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest())
-    n=stage(b,'agent',prompt)
+    with stage_timeout('agent') as seconds:
+        n=stage(b,'agent',prompt,seconds)
     save(agent_end=time.time(),agent_event_count=n)
     diff='cd /testbed; git add -A && git diff --cached --binary $(git rev-list --max-parents=0 HEAD)'
     run(b,('runuser -u solver -- ' if day else '')+'bash -ec '+shlex.quote(diff)+' >/tmp/agent.patch')
-    patch=b.fs.download_file('/tmp/agent.patch')
-    (out/'agent.patch').write_bytes(patch)
+    if harbor:
+        asyncio.run(solver.download_file('/tmp/agent.patch',out/'agent.patch'))
+        patch=(out/'agent.patch').read_bytes()
+    else:
+        patch=b.fs.download_file('/tmp/agent.patch')
+        (out/'agent.patch').write_bytes(patch)
     print('patch',len(patch))
-    close(b)
+    if harbor:
+        asyncio.run(solver.stop())
+    else:
+        close(b)
     save(agent_deleted=time.time())
     if not patch:raise RuntimeError('empty patch')
 
+def verify_network(label):
+    try:
+        asyncio.run(solver.verify(label))
+    except Exception:
+        save(failure='Harbor network check failed before '+label,network_verified=False)
+        raise
+    save(**{'network_'+label+'_verified':True})
+
 def grade():
+    with stage_timeout('grading') as seconds:
+        if harbor:
+            m=read(meta)
+            if not (m.get('agent_deleted') and m.get('network_agent_verified') and m.get('network_probe_verified')):
+                raise RuntimeError('Missing solver isolation or deletion evidence')
+            budget()
+        save(grading_start=time.time())
+        b=run_tests(seconds)
+        save(grading_end=time.time())
+    close(b)
+    save(test_deleted=time.time())
+
+def run_tests(seconds):
     data=Path(LAYOUT['test_source'])
     m=read(meta)
     x=next(x for x in map(json.loads,data.open()) if x['instance_id']==m['instance_id'])
@@ -335,7 +471,11 @@ def grade():
     ev=runpy.run_path(str(data.parents[1]/'evaluation/evaluate_docker.py'))
     save(test_created=time.time(),test_patch_sha256=hashlib.sha256(x['test_patch'].encode()).hexdigest(),test_commands=x['test_cmds'])
     b=start('test')
+    if harbor and b.id==(out/'agent.id').read_text():
+        raise RuntimeError('Grader must use a different instance')
     prepare(b)
+    if harbor and run(b,'cd /testbed && git rev-parse HEAD^{tree}')!=m['solver_tree']:
+        raise RuntimeError('Grader baseline differs from solver')
     b.fs.upload_file((out/'agent.patch').read_bytes(),'/tmp/change.diff')
     b.fs.upload_file(x['test_patch'].encode(),'/tmp/tests.diff')
     r=b.process.exec('cd /testbed && git diff --quiet && git apply /tmp/change.diff && (git apply /tmp/tests.diff || git apply -C1 /tmp/tests.diff)',timeout=30)
@@ -346,9 +486,11 @@ def grade():
     if not day:
         cmd='export PATH=/tmp/py/bin:$PATH; '+cmd.replace('bash -lc','bash -c').replace('pytest --color','/tmp/py/bin/python -m pytest --color')
     t=time.monotonic()
-    r=b.process.exec(cmd,timeout=180)
+    r=b.process.exec(cmd,timeout=seconds)
     elapsed=time.monotonic()-t
     atomic(out/'test-console.log',r.result)
+    if r.exit_code==124:
+        sys.exit(124)
     log=b.fs.download_file('/testbed/test-output.log').decode(errors='replace')
     atomic(out/'tests.log',log)
     status,parser=ev['run_parser'](x['log_parser'],log)
@@ -366,15 +508,10 @@ def grade():
     atomic(out/'results.json',json.dumps(result,indent=2))
     save(gt_executed=True,gt_passed=result['resolved'],gt_command_seconds=elapsed,f2p=result['FAIL_TO_PASS_counts'],p2p=result['PASS_TO_PASS_counts'])
     print(result['resolved'],result['FAIL_TO_PASS_counts'],result['PASS_TO_PASS_counts'])
-    close(b)
-    save(test_deleted=time.time())
+    return b
 
 def finish():
     m=read(meta)
-    if (out/'solve.log').exists():
-        text=(out/'solve.log').read_text(errors='replace')
-        if re.search(r'^agent [0-9]+ 124 ',text,re.M):
-            save(failure='agent command timed out (1500s)',command_timed_out=True)
     for phase in ['agent','test']:
         if (work/(phase+'.id')).exists():shutil.copy(work/(phase+'.id'),out)
     ids={p:(out/(p+'.id')).read_text() for p in ['agent','test'] if (out/(p+'.id')).exists()}
@@ -382,8 +519,17 @@ def finish():
         runpy.run_path(str(work/'finish.py'),run_name='__main__')
     elif ids:
         cleanup_single(platform)
+    elif harbor and platform=='docker' and (out/'policy.id').exists():
+        import common
+        if common.r.json()['total_count']:
+            raise RuntimeError('Check Docker sandbox creation without id')
     elif m.get('agent_created'):
         raise RuntimeError('check creation without id')
+    if harbor and platform=='docker' and (out/'policy.id').exists():
+        import common
+        from tokenhub.harbor_docker import remove_policy
+        remove_policy(common,out)
+        save(policy_cleanup='verified_deleted')
     end=time.time()
     start=dt.datetime.fromisoformat(m['started_at']).timestamp()
     times={'preparation':m.get('agent_start',end)-start}

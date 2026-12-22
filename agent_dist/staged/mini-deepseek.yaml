@@ -1,0 +1,6 @@
+model:
+  model_class: litellm_response
+  model_name: openai/deepseek-v4-1-flash-1214-standard
+  model_kwargs:
+    api_base: http://127.0.0.1:18431/v1
+    api_key: local-only

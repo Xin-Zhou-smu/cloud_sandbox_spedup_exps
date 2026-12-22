@@ -1,10 +1,14 @@
 # 云端实验
 
-## 每次单题实验限时 30 分钟
+## 单题限时
 
-Daytona、E2B 和 Docker Cloud Sandboxes 的每道题每次尝试共用 1800 秒。调度机通过 `run_attempt.py` 读取 `/root/cloud_sandbox_spedup_exps/sandbox_resources.json` 的 `attempt_timeout_seconds`。从准备开始计时，模型探测、解题、提取补丁、换实例和 GT 评分都计入。切换阶段或实例不得重置计时。命令超时、实例寿命和费用保护仍可提前结束实验。
+Daytona、E2B 和 Docker Cloud Sandboxes 每次尝试从准备开始计时，合计最多 40 分钟。调度机通过 `run_attempt.py` 读取 `/root/cloud_sandbox_spedup_exps/sandbox_resources.json`，在创建尝试时把三个限时写入 `metadata.json`。
 
-统一从对应目录的 `run.sh` 启动。新入口也必须使用同一总限时。到时立即终止实验，保留已同步文件，在 `metadata.json` 记录 `timed_out` 和耗时，未执行的测试不得计为通过。超时退出码为 124。到时后只允许留档和清理，核实删除失败须告警。不得自动重试。另行重试须新建目录并重新核算预算。
+- `agent_timeout_seconds` 为 1800 秒。通过模型探测后，Agent 从开始解题起最多运行 30 分钟。
+- `grading_timeout_seconds` 为 600 秒。进入独立评分阶段后，创建评分实例、应用补丁、运行官方测试和生成评分结果共用 10 分钟。
+- `attempt_timeout_seconds` 为 2400 秒。准备、探测、解题、提取补丁、换实例和评分都计入总时间。切换阶段或实例不重置总计时。阶段限时和总限时以先到者为准。例如，进入评分时已用 32 分钟，就只剩 8 分钟。费用保护仍可提前终止实验。
+
+统一从对应目录的 `run.sh` 启动。新入口也必须执行上述限时。超时立即停止实验，退出码为 124。保留已同步文件，在 `metadata.json` 记录 `timed_out`、`timed_out_phase` 和耗时。解题超时不启动评分，评分超时不把未执行的测试计为通过。到时后只允许留档和清理，核实删除失败须告警。不得自动重试。另行重试须新建目录并重新核算预算。
 
 ## 平台累计费用硬上限
 
@@ -37,6 +41,6 @@ Daytona、E2B 和 Docker Cloud Sandboxes 的每道题每次尝试共用 1800 秒
 
 ## TokenHub 单题实验
 
-按 experiment_matrix.json 的 skip_models 跳过 Qwen Flash 和 Kimi，包括后续重试。新增的 Qwen Flash、MiniMax M4 和 Kimi Code 仅配合 OpenCode。按已核验的模型名映射检查响应，未知名称必须停止核查。历史试跑配置不授权启动旧组合。本轮按 Daytona、E2B、Docker Cloud 的顺序逐平台执行，每个平台按矩阵顺序验证未停用的组合，全局并发为 1。同一批次内以平台、模型、CLI 和题号区分结果。通过 tokenhub/run.sh 启动。先核对已完成记录、资源清理和预算。请求模型 ID 固定，按矩阵核对实际返回的模型名及协议结束事件。不要把 HTTP 200 或 /v1/models 返回的清单当作推理成功。服务端缺少渠道时保留原错误，不得切换模型。
+常规批次只运行 experiment_matrix.json 的 models 中固定的 4 个组合。显式指定 mini-swe-agent 或 pi 时，只允许搭配 optional_agents 列出的 DeepSeek V4.1 Flash 1214 或 Kimi K2.7 Code。单次启动和手动重试也遵守这两张清单，按 skip_models 跳过 Qwen Flash 和 GLM 5.2。DeepSeek 使用 Responses，Kimi 使用 Chat Completions。按已核验的模型名映射检查响应，未知名称必须停止核查。历史试跑配置不授权启动旧组合。本轮按 Daytona、E2B、Docker Cloud 的顺序逐平台执行，每个平台按矩阵顺序验证未停用的组合，全局并发为 1。同一批次内以平台、模型、CLI 和题号区分结果。通过 tokenhub/run.sh 启动。先核对已完成记录、资源清理和预算。请求模型 ID 固定，按矩阵核对实际返回的模型名及协议结束事件。不要把 HTTP 200 或 /v1/models 返回的清单当作推理成功。服务端缺少渠道时保留原错误，不得切换模型。
 
-使用 agent_dist 中锁定的原始 CLI。只在调用或协议确有不兼容时做最小适配，按组合保存配置、改动原因和验证记录。不得为改善解题结果改写 Agent 提示词或解题策略。详见 tokenhub/README.md。
+使用 agent_dist 中锁定的原始 CLI。只在调用或协议确有不兼容时做最小适配，按组合保存配置、改动原因和验证记录。不得为改善解题结果改写 Agent 提示词或解题策略。历史试跑结果只读保留。详见 tokenhub/README.md。

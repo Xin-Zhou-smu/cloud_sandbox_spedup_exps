@@ -1,5 +1,7 @@
 {
-  "attempt_timeout_seconds": 1800,
+  "attempt_timeout_seconds": 2400,
+  "agent_timeout_seconds": 1800,
+  "grading_timeout_seconds": 600,
   "hard_stop_usd": {
     "daytona": 180,
     "e2b": 90,

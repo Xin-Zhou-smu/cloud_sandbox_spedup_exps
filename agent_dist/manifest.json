@@ -1,0 +1,55 @@
+{
+  "selection": "Last non-deprecated stable npm publication in October 2026 UTC",
+  "platform": "linux-x64",
+  "agents": {
+    "opencode": {
+      "version": "2.2.5",
+      "npm_package": "@opencode/cli",
+      "published_utc": "2026-10-30T23:14:07.128Z",
+      "native_package": "@opencode/cli-linux-x64",
+      "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.2.5.tgz",
+      "integrity": "sha512-BkHAfTqNsg/qphyHNrnH+DGkOxZsGjamNpM5DvwoEvz7ZAPNw8mEbMXGTCDOAH+/+40Eqeie6KNZBZZQwPCjaA==",
+      "sha256": "92690eee07a680d3cb760ca02ba43878de9eab1b4e5d5dfae8795518c53628f4",
+      "archive_member": "package/bin/opencode",
+      "executable": "bin/opencode",
+      "installation": "Extract native executable",
+      "runtime": "Linux x86_64 glibc",
+      "auto_update_env": {
+        "OPENCODE_DISABLE_AUTOUPDATE": "true"
+      },
+      "executable_sha256": "8d060e1d2fbb9bb44cf09ae6ed1f3f6a7cff070b5227e2f90970132b23a92050"
+    },
+    "codex": {
+      "version": "0.166.0",
+      "npm_package": "@openai/codex",
+      "published_utc": "2026-10-29T19:56:19.746Z",
+      "native_package": "@openai/codex",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.166.0-linux-x64.tgz",
+      "integrity": "sha512-CxDm3+D1cpbGJeHrdzINoG+3wn9BVncP4qpZaaNYkxe8iPtRJOYyCJnnPoVjWRIBvI9vPKbRoifsMSA5xDaUpw==",
+      "sha256": "cbc00a26d3d0e2ceefc4be8891f8a81ef1e349b3b175bc0ae308762bc001fd93",
+      "archive_member": "package/vendor/x86_64-unknown-linux-musl/",
+      "executable": "bin/codex",
+      "installation": "Extract native npm package, preserve vendor tree",
+      "runtime": "Linux x86_64 musl native",
+      "auto_update_env": {},
+      "executable_sha256": "b8a11fedf24b2dfb59a70c9e52b030f9a508dcd49cd2dd0d41956f4c785156b8"
+    },
+    "claude-code": {
+      "version": "2.1.316",
+      "npm_package": "@anthropic-ai/claude-code",
+      "published_utc": "2026-10-31T00:42:05.743Z",
+      "native_package": "@anthropic-ai/claude-code-linux-x64",
+      "url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.316.tgz",
+      "integrity": "sha512-RQDM6N285IjNKcmlPRriayNzpTkEJreAw5/vBU+V0R3qljkQ5z6/pSbzcVUAXvasoOlvub0RIma3NWvSuZA8Cg==",
+      "sha256": "745e1b196eb475161a185a00f5e1144d7324ec6094e21149eae719fa42481000",
+      "archive_member": "package/claude",
+      "executable": "bin/claude",
+      "installation": "Extract native executable",
+      "runtime": "Linux x86_64 glibc",
+      "auto_update_env": {
+        "DISABLE_AUTOUPDATER": "1"
+      },
+      "executable_sha256": "fd13c70000fec3f2116dfbcbb6121210b4a29328bf0e46210a59dd594a67d824"
+    }
+  }
+}

@@ -7,18 +7,42 @@ import sys
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from experiment_results import ROOT, read, atomic, grading_error, reason
 
+def limits_label(runs):
+    limits={(m.get('attempt_timeout_seconds'),m.get('agent_timeout_seconds'),m.get('grading_timeout_seconds'))
+            for _,m,_ in runs}
+    if len(limits)!=1:
+        return '限时见各次尝试记录'
+    total,agent,grading=limits.pop()
+    if not total:
+        return '限时见各次尝试记录'
+    if not agent or not grading:
+        return f'每次限时 {total} 秒'
+    return f'解题 {agent} 秒 · 评分 {grading} 秒 · 总限时 {total} 秒'
+
 def report():
     matrix=read(Path(__file__).resolve().parents[1]/'experiment_matrix.json')
     marker=ROOT/'tokenhub-current'
     current=marker.read_text().strip() if marker.exists() else None
+    destination=ROOT/'tokenhub.md'
+    if current:
+        folder=ROOT/'series'/current
+        matrix=read(folder/'updated-matrix.json') or read(folder/'matrix.json') or matrix
+        if 'selected_model' in matrix:
+            model=matrix['selected_model']
+            matrix['models']={model:matrix['models'][model]}
+        if 'selected_agent' in matrix or 'selected_model' in matrix:
+            destination=ROOT/f'tokenhub-{current}.md'
     entries=sorted(ROOT.glob('*/tokenhub-compat/*/*/*/*/*/*/metadata.json'),key=lambda p:p.parent.name)
-    rows=['# TokenHub 单题兼容性验证','',matrix['instance_id']+' · SWERPG-Bench v1.3 · 4 vCPU / 8 GiB / 10 GiB · 每次限时 1800 秒','',
+    rows=['# TokenHub 单题兼容性验证','',matrix['instance_id']+' · SWERPG-Bench v1.3 · 4 vCPU / 8 GiB / 10 GiB','',
           '每个组合只列最近一次尝试，全部尝试的链接见下表。F2P、P2P 按通过 / 失败 / 未执行排列。耗时为秒，阶段列括号内为占比。费用按实例生命周期估算，不含模型和快照存储。Token 数量为接口返回的输入和输出累计值，含探测，缓存计数方式因模型而异。','',
           '| Agent | 模型 | 平台 | 状态 | F2P | P2P | 准备 | 解题 | 评分及清理 | 总耗时 | 输入 / 输出 Token | 实例 USD |',
           '|---|---|---|---|---|---|---|---|---|---|---|---|']
     charges=read(ROOT/'tokenhub-daytona-usage.json')
     if charges:
         rows[4]+=' Daytona 如有完整用量记录，使用[平台费用](tokenhub-daytona-usage.json)替代估算。'
+    if matrix.get('harbor'):
+        rows[0]='# Harbor 断网解题与独立评分'
+        rows[4]+=' 每次启动 Pi 前检查本地代理、公网和 DNS。解题实例删除后，在新实例核对基线并运行官方测试。'
     runs=[]
     for p in entries:
         m=read(p)
@@ -39,6 +63,7 @@ def report():
         if status=='incomplete':
             status='用户停止' if m.get('attempt_exit_code')==130 and m['model'] in matrix.get('skip_models',[]) else '中止 · '+reason(d,m)
         runs.append((d,m,status))
+    rows[2]+=' · '+limits_label(runs)
     if current:
         rows[2]+=' · 批次 '+current
         rows[4]=rows[4].replace('每个组合','每个平台的每个组合')
@@ -59,19 +84,28 @@ def report():
                     v=m.get('stages',{}).get(k)
                     return f"{v['seconds']:.1f} ({v['percent']:.1f}%)" if v else '—'
                 usage=m.get('usage',{})
+                inputs=usage.get('input_tokens',usage.get('prompt_tokens','—'))
+                outputs=usage.get('output_tokens',usage.get('completion_tokens','—'))
                 rows.append('| '+' | '.join(map(str,[m['agent'],model,m['platform'],status,counts('f2p'),counts('p2p'),
                     stage('preparation'),stage('agent'),stage('grading_and_cleanup'),m.get('total_seconds','—'),
-                    str(usage.get('input_tokens','—'))+' / '+str(usage.get('output_tokens','—')),m.get('sandbox_cost_usd','—')]))+' |')
+                    f'{inputs} / {outputs}',m.get('sandbox_cost_usd','—')]))+' |')
     rows+=['','## 全部尝试','','| 组合 | 状态 | 资源清理 | 证据 |','|---|---|---|---|']
     totals={}
     for d,m,status in runs:
         if m.get('sandbox_cost_usd') is not None:
             totals[m['platform']]=totals.get(m['platform'],0)+m['sandbox_cost_usd']
-        links=' · '.join(f'[{label}]({(d/f).relative_to(ROOT)})' for label,f in [('配置','metadata.json'),('准备','setup.log'),('运行','solve.log'),('调用','api.jsonl'),('轨迹','agent.jsonl'),('补丁','agent.patch'),('测试','tests.log'),('评分','results.json')] if (d/f).exists())
-        rows.append(f"| {m['agent_cli']} · {m['model']} | {status} | {m.get('cleanup','—')} | {links} |")
+        files=[('配置','metadata.json'),('准备','setup.log')]
+        if m.get('harbor'):
+            files.extend([('任务','task.toml'),('离线测试','offline-pytest.log'),
+                          ('探测前断网检查','network-probe.json'),('解题前断网检查','network-agent.json')])
+        files.extend([('运行','solve.log'),('调用','api.jsonl'),('轨迹','agent.jsonl'),
+                      ('mini 原始轨迹','agent.traj.json'),('补丁','agent.patch'),('测试','tests.log'),('评分','results.json')])
+        links=' · '.join(f'[{label}]({(d/f).relative_to(ROOT)})' for label,f in files if (d/f).exists())
+        rows.append(f"| {m['platform']} · {m['agent_cli']} · {m['model']} | {status} | {m.get('cleanup','—')} | {links} |")
     rows+=['','全部已记录尝试的实例费用合计（含中止）为 '+', '.join(f'{k} ${v:.5f}' for k,v in totals.items())+'。']
     report_text='\n'.join(rows)+'\n'
-    atomic(ROOT/'tokenhub.md',report_text)
+    atomic(destination,report_text)
+    print(destination)
 
 if __name__=='__main__':
     report()
