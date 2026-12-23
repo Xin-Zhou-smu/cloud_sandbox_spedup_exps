@@ -2,6 +2,24 @@
 import json
 
 
+def check_offline_tools(endpoint, request):
+    """Only client-executed tools. Reject provider search, MCP and stateful sessions."""
+    if request.get("previous_response_id") or request.get("conversation") or request.get("mcp_servers"):
+        raise ValueError("Offline solver requires an isolated conversation")
+    for tool in request.get("tools", []):
+        kind = tool.get("type")
+        if endpoint == "messages":
+            if (kind in (None, "custom") and tool.get("name") not in (None, "", "WebSearch", "WebFetch")
+                    and isinstance(tool.get("input_schema"), dict)):
+                continue
+        elif kind == "function":
+            continue
+        elif (endpoint == "responses" and kind == "namespace" and tool.get("name") == "multi_agent_v1"
+              and tool.get("tools") and all(t.get("type") == "function" for t in tool["tools"])):
+            continue
+        raise ValueError(f"Unsupported offline tool type: {kind}")
+
+
 def inspect_response(endpoint, stream, raw):
     """Return the observed model names, usage and terminal state for api.jsonl."""
     frames = [s[5:].strip() for s in raw.splitlines() if s.startswith(b'data:')] if stream else [raw]

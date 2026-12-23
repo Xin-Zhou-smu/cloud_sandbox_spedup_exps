@@ -9,10 +9,6 @@
     "mini-swe-agent": "2.4.6",
     "pi": "1.4.0"
   },
-  "optional_agents": {
-    "mini-swe-agent": ["deepseek-v4-1-flash-1214-standard", "kimi-k2-7-code-standard"],
-    "pi": ["deepseek-v4-1-flash-1214-standard", "kimi-k2-7-code-standard"]
-  },
   "models": {
     "ac-ultra-5-5-standard": [
       "claude-code"
@@ -21,10 +17,14 @@
       "codex"
     ],
     "deepseek-v4-1-flash-1214-standard": [
-      "opencode"
+      "opencode",
+      "mini-swe-agent",
+      "pi"
     ],
     "kimi-k2-7-code-standard": [
-      "opencode"
+      "opencode",
+      "mini-swe-agent",
+      "pi"
     ]
   },
   "response_models": {

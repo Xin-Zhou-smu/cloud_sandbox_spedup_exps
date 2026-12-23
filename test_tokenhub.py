@@ -1,11 +1,14 @@
 """Local safeguards for the TokenHub compatibility run."""
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 from threading import Barrier
 import unittest
 from unittest.mock import Mock, patch
+SWERPG = Path(__file__).resolve().parent / "swerpg"
+sys.path.insert(0, str(SWERPG))
 import experiment_results
 from tokenhub import clients, protocol, report, serial
 from tokenhub.docker_auth import enable
@@ -15,8 +18,12 @@ from run_attempt import sandbox_lifetime, time_limits
 SELECTED=[
     ('claude-code','ac-ultra-5-5-standard'),
     ('codex','og-6-2-astra-standard'),
-    ('opencode','deepseek-v4-1-flash-1214-standard'),
-    ('opencode','kimi-k2-7-code-standard'),
+    ('opencode',clients.DEEPSEEK),
+    (clients.MINI,clients.DEEPSEEK),
+    ('pi',clients.DEEPSEEK),
+    ('opencode',clients.KIMI),
+    (clients.MINI,clients.KIMI),
+    ('pi',clients.KIMI),
 ]
 
 
@@ -49,18 +56,18 @@ class TokenHubTest(unittest.TestCase):
                 self.assertEqual(caught.exception.code,124)
 
     def test_matrix(self):
-        matrix=json.loads(Path('experiment_matrix.json').read_text())
+        matrix=json.loads((SWERPG/'experiment_matrix.json').read_text())
         pairs=[(a,m) for m,agents in matrix['models'].items() for a in agents]
         self.assertEqual(pairs,SELECTED)
         self.assertEqual(matrix['versions'],{'claude-code':'2.1.316','codex':'0.166.0','opencode':'2.2.5',
                                              'mini-swe-agent':'2.4.6','pi':'1.4.0'})
-        self.assertEqual(matrix['optional_agents'],{a:[m for _,m in SELECTED[2:]] for a in clients.OPTIONAL})
+        self.assertNotIn('optional_agents',matrix)
         specs=json.loads((clients.STAGED/'manifest.json').read_text())['agents']
-        for agent in clients.OPTIONAL:
+        for agent in clients.STAGED_AGENTS:
             spec=specs[agent]
             self.assertEqual(matrix['versions'][agent],spec['version'])
             self.assertIn(spec['package_sha256'],clients.install_command(agent,spec))
-            for model in matrix['optional_agents'][agent]:
+            for model in (clients.DEEPSEEK,clients.KIMI):
                 rule,files=clients.settings(agent,model)
                 self.assertEqual(rule['endpoint'],clients.ENDPOINTS[model])
                 for day in (True,False):
@@ -83,31 +90,37 @@ class TokenHubTest(unittest.TestCase):
             'deepseek-v4-1-flash-1214-standard':'deepseek-v4-1-flash-261214',
             'kimi-k2-7-code-standard':'kimi-k2.7-code',
         })
-        pilot=json.loads(Path('tokenhub/experiment_matrix.pilot.json').read_text())
+        pilot=json.loads((SWERPG/'tokenhub/experiment_matrix.pilot.json').read_text())
         old={(a,m) for m,agents in pilot['models'].items() for a in agents}
         self.assertEqual(len(old),11)
-        kimi=json.loads(Path('tokenhub/adapters/opencode--kimi-k2-7-code-standard.json').read_text())
+        kimi=json.loads((SWERPG/'tokenhub/adapters/opencode--kimi-k2-7-code-standard.json').read_text())
         self.assertEqual((kimi['endpoint'],kimi['package']),
                          ('chat/completions','@opencode/ai/providers/openai-compatible'))
-        self.assertFalse(Path('tokenhub/adapters/opencode--glm-5-2-standard.json').exists())
-        for path in Path('tokenhub/adapters').glob('*.json'):
+        self.assertFalse((SWERPG/'tokenhub/adapters/opencode--glm-5-2-standard.json').exists())
+        for path in (SWERPG/'tokenhub/adapters').glob('*.json'):
             rule=json.loads(path.read_text())
             self.assertIn((rule['agent'],rule['model']),set(SELECTED) | old)
             self.assertEqual(path.stem,rule['agent']+'--'+rule['model'])
 
-    def test_selected_model_campaign(self):
-        self.check_serial_campaign('kimi-k2-7-code-standard')
+    def test_explicit_pair_required_before_series_creation(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(serial, 'ROOT', Path(tmp)), \
+                patch.object(serial.subprocess, 'run') as launch:
+            for agent, model in [(None,None), (None,clients.KIMI), ('pi',None), ('codex',None),
+                                 ('pi','og-6-2-astra-standard'), ('codex',clients.KIMI),
+                                 ('opencode','minimax-m4-standard'), ('opencode','qwen-3-8-flash-standard'),
+                                 ('opencode','glm-5-2-standard'), ('opencode','gk-4-7-standard')]:
+                for mode in ({}, dict(parallel=True), dict(harbor=True, task_id='example')):
+                    with self.subTest(agent=agent,model=model,mode=mode), self.assertRaises(ValueError):
+                        serial.run(agent_filter=agent,model_filter=model,**mode)
+            launch.assert_not_called()
+            self.assertFalse(list(Path(tmp).iterdir()))
 
-    def test_regular_batch(self):
-        self.check_serial_campaign(None)
+    def test_all_eight_pairs_run_separately(self):
+        for agent, model in SELECTED:
+            with self.subTest(agent=agent,model=model):
+                self.check_serial_campaign(model,agent)
 
-    def test_optional_campaigns(self):
-        for agent in clients.OPTIONAL:
-            for selected in (None,clients.DEEPSEEK,clients.KIMI):
-                with self.subTest(agent=agent,model=selected):
-                    self.check_serial_campaign(selected,agent)
-
-    def check_serial_campaign(self,model,choice=None):
+    def check_serial_campaign(self,model,choice):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
             (root/'tokenhub.md').write_text('previous report')
@@ -132,38 +145,22 @@ class TokenHubTest(unittest.TestCase):
 
             with patch.object(serial,'ROOT',root), patch.object(report,'ROOT',root), \
                     patch.object(serial.subprocess,'run',side_effect=run):
-                invalid=['minimax-m4-standard','qwen-3-8-flash-standard','glm-5-2-standard','gk-4-7-standard','']
-                if choice:
-                    invalid.extend(m for _,m in SELECTED[:2])
-                    with self.assertRaises(ValueError):
-                        serial.run(agent_filter=choice,model_filter=None,parallel=True)
-                for excluded in invalid:
-                    with self.assertRaises(ValueError):
-                        serial.run(model_filter=excluded,agent_filter=choice)
-                self.assertFalse((root/'tokenhub-current').exists())
                 serial.run(model_filter=model,agent_filter=choice)
                 serial.run(resume=True)
-            pairs=[(choice,m) for _,m in SELECTED[2:]] if choice else SELECTED
-            jobs=[(p,a,m) for p in ('daytona','e2b','docker') for a,m in pairs]
-            self.assertEqual(started,[(n,p,a,m) for n,(p,a,m) in enumerate(jobs,1)
-                                      if model is None or m==model])
+            self.assertEqual(started,[(n,p,choice,model) for n,p in enumerate(experiment_results.PLATFORMS,1)])
             series=(root/'tokenhub-current').read_text()
-            if model is None and not choice:
-                summary=(root/'tokenhub.md').read_text()
-                for _,m in SELECTED:
-                    self.assertEqual(summary.count(m),6)
-            else:
-                self.assertEqual((root/'tokenhub.md').read_text(),'previous report')
-                summary=(root/f'tokenhub-{series}.md').read_text()
-                for _,m in pairs:
-                    self.assertEqual(summary.count(m),6 if not model or model==m else 0)
-                if choice:
-                    with patch.object(experiment_results,'ROOT',root),patch.dict(os.environ,
-                            TH_SERIES=series,TH_AGENT=choice,TH_MODEL=model or clients.KIMI,TH_PARALLEL_PLATFORMS=''):
-                        self.assertEqual(experiment_results.tokenhub_matrix()['selected_agent'],choice)
-                        os.environ['TH_AGENT']='pi' if choice==clients.MINI else clients.MINI
-                        with self.assertRaises(ValueError):
-                            experiment_results.tokenhub_matrix()
+            batch=experiment_results.read(root/'series'/series/'matrix.json')
+            self.assertEqual(batch['models'],{model:[choice]})
+            self.assertEqual((root/'tokenhub.md').read_text(),'previous report')
+            summary=(root/f'tokenhub-{series}.md').read_text()
+            self.assertEqual(summary.count(model),6)
+            with patch.object(experiment_results,'ROOT',root),patch.dict(os.environ,
+                    TH_SERIES=series,TH_AGENT=choice,TH_MODEL=model,TH_PLATFORM='daytona',TH_POSITION='1',
+                    TH_PARALLEL_PLATFORMS='',TH_HARBOR=''):
+                self.assertEqual(experiment_results.tokenhub_matrix(),batch)
+                os.environ['TH_AGENT']='pi' if choice==clients.MINI else clients.MINI
+                with self.assertRaises(ValueError):
+                    experiment_results.tokenhub_matrix()
             self.assertNotIn('待运行',summary)
 
     def test_response_checks(self):
@@ -223,14 +220,14 @@ class TokenHubTest(unittest.TestCase):
     def test_kimi_parallel_trial(self):
         model='kimi-k2-7-code-standard'
         self.check_parallel_trial(model)
-        matrix=json.loads(Path('experiment_matrix.json').read_text())
+        matrix=json.loads((SWERPG/'experiment_matrix.json').read_text())
         matrix['skip_models'].append(model)
         with self.assertRaises(ValueError):
-            experiment_results.parallel_matrix(matrix,model)
+            experiment_results.parallel_matrix(matrix,model,'opencode')
 
     def test_optional_parallel_trials(self):
-        matrix=json.loads(Path('experiment_matrix.json').read_text())
-        for agent in clients.OPTIONAL:
+        matrix=json.loads((SWERPG/'experiment_matrix.json').read_text())
+        for agent in clients.STAGED_AGENTS:
             for model in (clients.DEEPSEEK,clients.KIMI):
                 with self.subTest(agent=agent,model=model):
                     self.check_parallel_trial(model,agent)
@@ -270,7 +267,7 @@ class TokenHubTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         serial.run(model_filter=other,parallel=True)
                 self.assertFalse((root/'tokenhub-current').exists())
-                serial.run(model_filter=model,agent_filter=None if agent=='opencode' else agent,parallel=True)
+                serial.run(model_filter=model,agent_filter=agent,parallel=True)
             self.assertCountEqual(started,[(1,'daytona'),(2,'e2b'),(3,'docker')])
             series=(root/'tokenhub-current').read_text()
             snapshot=json.loads((root/'series'/series/'matrix.json').read_text())
@@ -278,7 +275,8 @@ class TokenHubTest(unittest.TestCase):
             self.assertTrue(snapshot['parallel_platforms'])
             self.assertNotIn(model,snapshot['skip_models'])
             with patch.object(experiment_results,'ROOT',root), patch.dict(os.environ,
-                    TH_AGENT=agent,TH_MODEL=model,TH_SERIES=series,TH_PARALLEL_PLATFORMS='1',RETRY_OF=''):
+                    TH_AGENT=agent,TH_MODEL=model,TH_SERIES=series,TH_PARALLEL_PLATFORMS='1',
+                    TH_PLATFORM='daytona',TH_POSITION='1',RETRY_OF=''):
                 self.assertEqual(experiment_results.tokenhub_matrix(),snapshot)
                 os.environ['TH_SERIES']='other'
                 with self.assertRaises(ValueError):

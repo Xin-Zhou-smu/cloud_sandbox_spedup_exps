@@ -7,3 +7,8 @@ credentials.env.*
 .venv/
 __pycache__/
 *.py[cod]
+
+# Local SWERPG artifacts and private Harbor task inputs.
+/swerpg/results/
+/swerpg/harbor_tasks/v2.1/
+/swerpg/harbor_tasks/.build-*/

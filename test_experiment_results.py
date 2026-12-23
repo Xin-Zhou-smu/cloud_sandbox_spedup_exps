@@ -19,13 +19,20 @@ class ArchiveTest(unittest.TestCase):
         here = Path(__file__).parent
         for name in ("experiment_results.py", "run_attempt.py"):
             shutil.copy(here/name, self.base)
-        self.layout = json.loads((here/"result_layout.json").read_text())
+        project = self.base/"swerpg"
+        project.mkdir()
+        source_project = here/"swerpg"
+        for name in ("result_layout.json", "experiment_matrix.json"):
+            shutil.copy(source_project/name, project/name)
+        (project/"tokenhub").mkdir()
+        shutil.copy(source_project/"tokenhub/run.sh", project/"tokenhub/run.sh")
+        self.layout = json.loads((project/"result_layout.json").read_text())
         source = self.base/"tests.jsonl"
         source.write_text(json.dumps(dict(instance_id="sympy__sympy-26822",
                                           FAIL_TO_PASS=["a::f"],PASS_TO_PASS=["a::p"])))
         self.layout["test_source"] = str(source)
         self.layout["root"] = str(self.root)
-        (self.base/"result_layout.json").write_text(json.dumps(self.layout))
+        (project/"result_layout.json").write_text(json.dumps(self.layout))
         self.limits = dict(attempt_timeout_seconds=1, agent_timeout_seconds=1, grading_timeout_seconds=1)
         (self.base/"sandbox_resources.json").write_text(json.dumps(self.limits))
 
@@ -155,7 +162,7 @@ echo '{json.dumps(result)}' > results.json"""
             self.assertIn("results.json",rows[-1]["missing"])
 
     def test_tokenhub_retry_requires_current_combination(self):
-        shutil.copy(Path(__file__).with_name("experiment_matrix.json"),self.base)
+        shutil.copy(Path(__file__).parent/"swerpg/experiment_matrix.json",self.base/"swerpg/experiment_matrix.json")
         for agent,model in (("opencode","minimax-m4-standard"),("opencode","kimi-k2-7-code-standard"),
                             ("codex","kimi-k2-7-code-standard"),
                             ("opencode","qwen-3-8-flash-standard"),("opencode","glm-5-2-standard"),
@@ -172,7 +179,7 @@ echo '{json.dumps(result)}' > results.json"""
         self.assertEqual((self.root/"attempts.tsv").read_text().count("已按指示停用"),6)
 
     def test_optional_agent_archive_and_retry(self):
-        shutil.copy(Path(__file__).with_name("experiment_matrix.json"),self.base)
+        shutil.copy(Path(__file__).parent/"swerpg/experiment_matrix.json",self.base/"swerpg/experiment_matrix.json")
         # Only load the temporary copy, with a synthetic test list and local result root.
         script = """
 import os

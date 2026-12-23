@@ -1,7 +1,8 @@
-"""Run as the solver before either invocation of Pi. No third-party modules."""
+"""Run as the solver before each CLI invocation. No third-party modules."""
 import errno
 import json
 import os
+from pathlib import Path
 import socket
 import ssl
 import sys
@@ -43,6 +44,17 @@ def resolve():
     return "reachable"
 
 
+def ipv6_unavailable():
+    """E2B's isolated Docker network can return EADDRNOTAVAIL instead of ENETUNREACH."""
+    if {name for _, name in socket.if_nameindex()} != {"lo"}:
+        return False
+    addresses = Path("/proc/net/if_inet6")
+    if not addresses.exists():
+        return not socket.has_ipv6
+    return all(row.split()[0] == "0" * 31 + "1" and row.split()[-1] == "lo"
+               for row in addresses.read_text().splitlines())
+
+
 def check():
     with socket.create_connection(("127.0.0.1", 18431), timeout=2):
         pass
@@ -56,12 +68,18 @@ def check():
         try:
             results[name] = probe()
         except socket.gaierror as exc:
+            if name == "https_ipv6" and exc.errno == socket.EAI_ADDRFAMILY and ipv6_unavailable():
+                results[name] = "IPv6 unavailable"
+                continue
             if name != "dns" or exc.errno not in (socket.EAI_NONAME, socket.EAI_AGAIN):
                 raise
             results[name] = "no resolution"
         except (TimeoutError, ssl.SSLEOFError) as exc:
             results[name] = type(exc).__name__
         except OSError as exc:
+            if name == "https_ipv6" and exc.errno == errno.EADDRNOTAVAIL and ipv6_unavailable():
+                results[name] = "EADDRNOTAVAIL (loopback only)"
+                continue
             if exc.errno not in BLOCKED:
                 raise
             results[name] = errno.errorcode[exc.errno]

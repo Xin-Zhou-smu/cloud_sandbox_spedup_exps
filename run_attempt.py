@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 import shutil
-from experiment_results import begin, finalize, collect_pilot, read
+from experiment_results import ROOT, begin, finalize, collect_pilot, read, tokenhub_matrix
 
 CONFIG = Path(__file__).with_name("sandbox_resources.json")
 
@@ -104,6 +104,9 @@ def cleanup_single(platform):
 def main(mode, script):
     limits = time_limits(json.loads(CONFIG.read_text()))
     limit = limits["attempt_timeout_seconds"]
+    if (mode == "tokenhub" and os.getenv("TH_HARBOR") == "1"
+            and tokenhub_matrix().get("dataset") == "SWERPG-Bench-v2.1"):
+        limit = min(limit, 600 if tokenhub_matrix().get("capacity_tasks") else 1800)
     direct = mode == "direct"
     pilot = not direct and mode != "tokenhub"
     if pilot and Path("metadata.json").exists():
@@ -113,24 +116,45 @@ def main(mode, script):
     meta = folder/"metadata.json"
     os.environ["ATTEMPT_DIR"] = str(folder)
     # The platform-specific workers also import stage_timeout from this directory.
-    os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(CONFIG.parent), os.getenv("PYTHONPATH"))))
+    os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(CONFIG.parent/"swerpg"), str(CONFIG.parent), os.getenv("PYTHONPATH"))))
     if pilot:
         shutil.copyfile(meta, "metadata.json")
     started = time.monotonic()
     deadline = started + limit
     os.environ["ATTEMPT_DEADLINE"] = str(deadline)
+    inherited = (owner.fileno(),)
+    if mode == "tokenhub":
+        for key in ("TH_CAPACITY_FD", "TH_POOL_FD"):
+            if os.getenv(key):
+                inherited += (int(os.environ[key]),)
     proc = subprocess.Popen(["bash", "-euo", "pipefail", "-c", script],
-                            start_new_session=True, pass_fds=(owner.fileno(),))
+                            start_new_session=True, pass_fds=inherited)
     timed_out = False
+    budget_stop = (ROOT/"series"/os.environ["TH_SERIES"]/"BUDGET_STOP"
+                   if mode == "tokenhub" and (os.getenv("TH_POOL_FD") or os.getenv("TH_CAPACITY_FD")) else None)
     try:
         for sig in (signal.SIGTERM, signal.SIGHUP):
             signal.signal(sig, signal.default_int_handler)
-        code = proc.wait(timeout=max(0,deadline-time.monotonic()))
+        while True:
+            if budget_stop and budget_stop.exists():
+                raise KeyboardInterrupt
+            remaining = max(0, deadline-time.monotonic())
+            try:
+                code = proc.wait(timeout=min(1, remaining) if budget_stop else remaining)
+                break
+            except subprocess.TimeoutExpired:
+                if not budget_stop or time.monotonic() >= deadline:
+                    raise
     except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
         timed_out = isinstance(exc, subprocess.TimeoutExpired)
         code = 124 if timed_out else 130
-        os.killpg(proc.pid, signal.SIGKILL)
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         proc.wait()
+        if budget_stop and budget_stop.exists():
+            update(meta, failure="Platform budget stop", budget_aborted=True)
         print("Experiment timed out" if timed_out else "Interrupted", file=sys.stderr)
 
     elapsed = time.monotonic() - started
@@ -140,7 +164,7 @@ def main(mode, script):
         update(meta, attempt_timeout_seconds=limit, timed_out=code == 124,
                attempt_exit_code=code, attempt_elapsed_seconds=round(elapsed, 3))
         if mode == "tokenhub":
-            subprocess.run([sys.executable, str(Path(__file__).parent/"tokenhub/job.py"), "finish"], check=True,pass_fds=(owner.fileno(),))
+            subprocess.run([sys.executable, str(Path(__file__).parent/"swerpg/tokenhub/job.py"), "finish"], check=True,pass_fds=(owner.fileno(),))
         elif direct:
             if not read(meta).get("snapshot"):
                 update(meta, cleanup="not_started")

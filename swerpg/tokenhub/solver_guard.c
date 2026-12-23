@@ -1,6 +1,9 @@
 // Extra restrictions inherited by the solver and its children. The provider
 // must still block egress. Loopback TCP is required for the file-backed relay.
 #include <errno.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <string.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
@@ -20,6 +23,30 @@ static void fail(const char *what) {
 
 // On kernels with network Landlock, also limit TCP connects to the relay port.
 static int restrict_tcp(void) {
+    // OpenCode's private server uses an ephemeral loopback port. Accept it
+    // only when lo is the sole active or addressed network interface.
+    if (getenv("SWERPG_PRIVATE_SERVER")) {
+        struct ifaddrs *interfaces;
+        if (getifaddrs(&interfaces)) fail("getifaddrs");
+        int loopback = 0;
+        for (struct ifaddrs *i = interfaces; i; i = i->ifa_next) {
+            if ((i->ifa_flags & IFF_LOOPBACK) && !strcmp(i->ifa_name, "lo")) {
+                if (i->ifa_flags & IFF_UP) loopback = 1;
+                continue;
+            }
+            // Some kernels also create dormant tunnel devices in a new netns.
+            // Reject anything up, running, or assigned an IPv4/IPv6 address.
+            int family = i->ifa_addr ? i->ifa_addr->sa_family : AF_UNSPEC;
+            if ((i->ifa_flags & (IFF_UP | IFF_RUNNING)) || family == AF_INET || family == AF_INET6) {
+                fprintf(stderr, "unexpected network interface %s flags=%#x family=%d\n",
+                        i->ifa_name, i->ifa_flags, family);
+                exit(125);
+            }
+        }
+        freeifaddrs(interfaces);
+        if (!loopback) fail("missing loopback");
+        return 0;
+    }
     if (syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION) < 4)
         return 0;
     struct landlock_ruleset_attr rules = {.handled_access_net = LANDLOCK_ACCESS_NET_CONNECT_TCP};

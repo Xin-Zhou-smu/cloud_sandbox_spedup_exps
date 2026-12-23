@@ -49,7 +49,7 @@ listing = output(pi, "--list-models", "tokenhub")
 provider = json.loads((dest / "models.json").read_text())["providers"]["tokenhub"]
 assert provider["baseUrl"] == "http://127.0.0.1:18431/v1"
 for model in provider["models"]:
-    assert models[model["id"]] == ["opencode"] and model["id"] in listing, model
+    assert {"mini-swe-agent", "pi"} <= set(models[model["id"]]) and model["id"] in listing, model
 print(listing, flush=True)
 subprocess.run([python, "-I", "-B", "-c", """
 import json, litellm

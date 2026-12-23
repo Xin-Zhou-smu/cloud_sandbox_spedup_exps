@@ -2,6 +2,11 @@
   "attempt_timeout_seconds": 2400,
   "agent_timeout_seconds": 1800,
   "grading_timeout_seconds": 600,
+  "max_concurrency": {
+    "daytona": 25,
+    "e2b": 10,
+    "docker": 10
+  },
   "hard_stop_usd": {
     "daytona": 180,
     "e2b": 90,
@@ -13,6 +18,7 @@
     "disk_budget_gib": 10
   },
   "daytona": {
+    "target": "eu",
     "snapshot": "daytona-large"
   },
   "docker": {

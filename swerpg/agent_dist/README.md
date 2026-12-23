@@ -1,6 +1,6 @@
 # 云端实验 CLI · 2026 年 10 月
 
-另备有 [mini-swe-agent 2.4.6 和 Pi Coding Agent 1.4.0](staged/README.md) 的离线安装包。这两个 CLI 可在 [TokenHub 调度](../tokenhub/README.md#可选-agent)中单独选择。下列安装和校验命令只处理原有的三个 CLI。
+另备有 [mini-swe-agent 2.4.6 和 Pi Coding Agent 1.4.0](staged/README.md) 的离线安装包。这两个 CLI 可在 [TokenHub 调度](../tokenhub/README.md#mini-swe-agent-和-pi)中单独选择。下列安装和校验命令只处理原有的三个 CLI。
 
 按 npm 的 UTC 发布时间，各取 10 月最后一个未弃用的正式版本。版本、来源、安装包 SHA-256、npm SHA-512 和可执行文件 SHA-256 见 [manifest.json](manifest.json)。
 

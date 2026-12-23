@@ -86,8 +86,7 @@ def stage(agent, spec, model, label):
                 continue
             req = json.loads((tmp/'request').read_bytes())
             if guard:
-                assert all(tool.get('type')=='function' for tool in req.get('tools',[]))
-                assert not req.get('previous_response_id') and not req.get('conversation')
+                protocol.check_offline_tools(clients.ENDPOINTS[model], req)
             assert req['model']==model and bool(req.get('stream'))== (not mini), (req['model'],req.get('stream'))
             assert ('input' in req)==(model==clients.DEEPSEEK)
             assert n<2, list(req.keys())

@@ -1,5 +1,6 @@
 """Offline checks for the single-task pilot. No cloud or model calls."""
 import asyncio
+import errno
 from contextlib import chdir
 import importlib.util
 import json
@@ -12,22 +13,140 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+SWERPG = Path(__file__).resolve().parent / "swerpg"
+sys.path.insert(0, str(SWERPG))
 import experiment_results as archive
-from tokenhub import check_offline, clients, harbor_docker, serial
+from tokenhub import check_offline, clients, harbor_docker, protocol, serial
 
-HERE = Path(__file__).resolve().parent
-CFG = archive.read(HERE/"sandbox_resources.json")
+HERE = SWERPG
+CFG = archive.read(HERE.parent/"sandbox_resources.json")
 
 
 class PilotTests(unittest.TestCase):
+    def test_ipv6_unavailable_requires_loopback_only(self):
+        def web(address, port):
+            if ":" in address:
+                raise OSError(errno.EADDRNOTAVAIL, "Cannot assign requested address")
+            return "closed"
+        with (patch.object(check_offline.socket, "create_connection"),
+              patch.object(check_offline, "resolve", return_value="no resolution"),
+              patch.object(check_offline, "direct_dns", return_value="EACCES"),
+              patch.object(check_offline, "web", side_effect=web),
+              patch.dict(os.environ, SWERPG_TCP_GUARD="provider"),
+              patch.object(check_offline.socket, "if_nameindex", return_value=[(1,"lo")]) as interfaces,
+              patch.object(Path, "exists", return_value=True),
+              patch.object(Path, "read_text", return_value="0"*31+"1 01 80 10 80 lo") as addresses):
+            self.assertEqual(check_offline.check()["https_ipv6"], "EADDRNOTAVAIL (loopback only)")
+            addresses.return_value="2"*32+" 01 80 10 80 lo"
+            with self.assertRaises(OSError):
+                check_offline.check()
+            addresses.return_value=""
+            interfaces.return_value=[(1,"lo"),(2,"eth0")]
+            with self.assertRaises(OSError):
+                check_offline.check()
+
+    def test_harbor_campaign_positions(self):
+        matrix = archive.read(HERE/"experiment_matrix.json")
+        with TemporaryDirectory() as directory, patch.object(archive, "ROOT", Path(directory)):
+            folder = Path(directory)/"series"/"all"
+            folder.mkdir(parents=True)
+            for scope, count in (("without-kimi", 15), ("kimi-only", 9), ("all", 24)):
+                batch = archive.harbor_campaign(matrix, "openai__openai-agents-python-1192", scope)
+                archive.atomic(folder/"matrix.json", json.dumps(batch))
+                jobs = archive.campaign_jobs(batch)
+                self.assertEqual(len(set(jobs)), count)
+                for i in range(0, count, 3):
+                    triple = jobs[i:i+3]
+                    self.assertEqual([p for p,a,m in triple], ["daytona", "e2b", "docker"])
+                    self.assertEqual(len({(a,m) for p,a,m in triple}), 1)
+                if scope == "kimi-only":
+                    self.assertEqual(jobs, [(p, a, clients.KIMI) for a in ("opencode", clients.MINI, "pi")
+                                            for p in ("daytona", "e2b", "docker")])
+                if scope == "without-kimi":
+                    self.assertNotIn(clients.KIMI, batch["models"])
+                with patch.dict(os.environ, TH_HARBOR="1", TH_SERIES="all", TH_PARALLEL_PLATFORMS=""):
+                    for n,(p,a,m) in enumerate(jobs,1):
+                        os.environ.update(TH_PLATFORM=p,TH_AGENT=a,TH_MODEL=m,TH_POSITION=str(n))
+                        self.assertEqual(archive.tokenhub_matrix(), batch)
+                    os.environ["TH_POSITION"]="1"
+                    with self.assertRaises(ValueError):
+                        archive.tokenhub_matrix()
+
+    def test_paused_legacy_batch_retains_positions(self):
+        matrix = archive.read(HERE/"experiment_matrix.json")
+        old = archive.harbor_campaign(matrix, "openai__openai-agents-python-1192", "kimi-only")
+        del old["job_order"]
+        old["optional_agents"] = {a:[clients.DEEPSEEK, clients.KIMI] for a in clients.STAGED_AGENTS}
+        with TemporaryDirectory() as directory, patch.object(archive, "ROOT", Path(directory)), \
+                patch.object(serial, "ROOT", Path(directory)), patch.object(serial.subprocess, "run") as launch:
+            folder = Path(directory)/"series"/"legacy"
+            folder.mkdir(parents=True)
+            archive.atomic(folder/"matrix.json", json.dumps(old))
+            archive.atomic(Path(directory)/"tokenhub-current", "legacy")
+            (folder/"STOP").touch()
+            with self.assertRaisesRegex(SystemExit, "paused"):
+                serial.run(resume=True)
+            launch.assert_not_called()
+            with patch.dict(os.environ, TH_HARBOR="1", TH_SERIES="legacy", TH_PARALLEL_PLATFORMS="",
+                            TH_AGENT="opencode", TH_MODEL=clients.KIMI, TH_PLATFORM="docker", TH_POSITION="7"):
+                self.assertEqual(archive.tokenhub_matrix(), old)
+                os.environ["TH_POSITION"] = "3"
+                with self.assertRaises(ValueError):
+                    archive.tokenhub_matrix()
+
+    def test_v21_selected_cli_bound_to_campaign(self):
+        matrix = archive.read(HERE/"experiment_matrix.json")
+        pairs = [("codex", "og-6-2-astra-standard"), ("claude-code", "ac-ultra-5-5-standard"),
+                 ("opencode", clients.DEEPSEEK), (clients.MINI, clients.DEEPSEEK), ("pi", clients.DEEPSEEK),
+                 ("opencode", clients.KIMI), (clients.MINI, clients.KIMI), ("pi", clients.KIMI)]
+        with TemporaryDirectory() as directory, patch.object(archive, "ROOT", Path(directory)):
+            folder = Path(directory)/"series"/"test"
+            folder.mkdir(parents=True)
+            for agent, model in pairs:
+                batch = archive.harbor_matrix(matrix, "sympy__sympy-26822", agent, model)
+                archive.atomic(folder/"matrix.json", json.dumps(batch))
+                with patch.dict(os.environ, TH_HARBOR="1", TH_SERIES="test", TH_AGENT=agent,
+                                TH_MODEL=model, TH_PLATFORM="daytona", TH_POSITION="1", TH_PARALLEL_PLATFORMS=""):
+                    self.assertEqual(archive.tokenhub_matrix()["models"], {model: [agent]})
+                    os.environ["TH_AGENT"] = "pi" if agent != "pi" else "opencode"
+                    with self.assertRaises(ValueError):
+                        archive.tokenhub_matrix()
+                manifest = clients.STAGED if agent in clients.STAGED_AGENTS else HERE/"agent_dist"
+                spec = archive.read(manifest/"manifest.json")["agents"][agent]
+                builder = clients.command if agent in clients.STAGED_AGENTS else clients.native_command
+                for label in ("agent","probe"):
+                    cmd = builder(agent,model,spec,label,True,1800,guard="/tmp/solver-guard",workdir="/testbed2")
+                    self.assertIn("runuser -u solver", cmd)
+                    self.assertIn("/tmp/solver-guard timeout -k 8 1800", cmd)
+                    if agent == "claude-code":
+                        self.assertIn("--disallowedTools WebSearch WebFetch", cmd)
+                    if label == "agent":
+                        self.assertIn("cd /testbed2", cmd)
+                    subprocess.run(["bash","-n","-c",cmd],check=True)
+            for agent, model in (("codex",clients.DEEPSEEK),("claude-code",clients.KIMI)):
+                with self.assertRaises(ValueError):
+                    archive.harbor_matrix(matrix,"task",agent,model)
+
+    def test_local_tool_declarations(self):
+        group = dict(type="namespace",name="multi_agent_v1",tools=[dict(type="function")])
+        protocol.check_offline_tools("responses", {"tools":[group]})
+        protocol.check_offline_tools("messages", {"tools":[dict(name="Read",input_schema={})]})
+        for endpoint, tool in (("responses",dict(type="web_search")),
+                               ("responses",dict(group,tools=[dict(type="web_search")])),
+                               ("messages",dict(name="WebSearch",input_schema={})),
+                               ("messages",dict(type="web_search_20250305",name="search",input_schema={}))):
+            with self.assertRaises(ValueError):
+                protocol.check_offline_tools(endpoint, {"tools":[tool]})
+
     def test_campaign_cannot_drop_isolation(self):
-        matrix = archive.agent_matrix(archive.read(HERE/"experiment_matrix.json"), "pi")
+        matrix = archive.pair_matrix(archive.read(HERE/"experiment_matrix.json"), "pi", clients.DEEPSEEK)
+        matrix["harbor"] = True
         with TemporaryDirectory() as directory, patch.object(archive, "ROOT", Path(directory)):
             folder = Path(directory)/"series"/"pilot"
             folder.mkdir(parents=True)
-            archive.atomic(folder/"matrix.json", json.dumps(dict(matrix, selected_model=clients.DEEPSEEK, harbor=True)))
+            archive.atomic(folder/"matrix.json", json.dumps(matrix))
             with patch.dict(os.environ, TH_SERIES="pilot", TH_MODEL=clients.DEEPSEEK, TH_AGENT="pi",
-                            TH_HARBOR="1", TH_PARALLEL_PLATFORMS=""):
+                            TH_HARBOR="1", TH_PLATFORM="daytona", TH_POSITION="1", TH_PARALLEL_PLATFORMS=""):
                 self.assertEqual(archive.tokenhub_matrix(), matrix)
                 del os.environ["TH_HARBOR"]
                 with self.assertRaisesRegex(ValueError, "Harbor"):
@@ -136,6 +255,43 @@ class EnvironmentTests(unittest.TestCase):
             asyncio.run(env.verify("agent"))
         self.assertEqual((self.out/"network-agent.json").read_bytes(), raw)
         self.assertEqual(env.box.process.exec.call_count, 2)
+        env.box.process.exec.side_effect = [Mock(exit_code=0), Mock(exit_code=125, result="guard failed")]
+        env.box.fs.download_file.side_effect = FileNotFoundError("no network-check.json")
+        with self.assertRaises(HealthcheckError):
+            asyncio.run(env.verify("probe"))
+
+    def test_private_server_requires_isolated_network(self):
+        # Supply deterministic interface lists without changing the host network.
+        binary = self.out/"guard"
+        fixture = self.out/"interfaces.c"
+        fixture.write_text("""
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <stdlib.h>
+#include <sys/socket.h>
+int __wrap_getifaddrs(struct ifaddrs **out) {
+    static struct sockaddr addr;
+    static struct ifaddrs extra, lo;
+    addr.sa_family = atoi(getenv("FAMILY"));
+    extra.ifa_addr = &addr;
+    extra.ifa_name = "extra0";
+    extra.ifa_flags = atoi(getenv("FLAGS"));
+    lo.ifa_name = "lo";
+    lo.ifa_flags = IFF_UP | IFF_LOOPBACK;
+    lo.ifa_next = &extra;
+    *out = &lo;
+    return 0;
+}
+void __wrap_freeifaddrs(struct ifaddrs *interfaces) {}
+""")
+        subprocess.run(["cc", HERE/"tokenhub/solver_guard.c", fixture, "-Wl,--wrap=getifaddrs",
+                        "-Wl,--wrap=freeifaddrs", "-o", binary], check=True)
+        sock = check_offline.socket
+        for family, flags, expected in [(sock.AF_PACKET, 0, 0), (sock.AF_PACKET, 1, 125),
+                                         (sock.AF_INET, 0, 125), (sock.AF_INET6, 0, 125)]:
+            result = subprocess.run([binary, "/bin/true"], capture_output=True,
+                                    env=dict(SWERPG_PRIVATE_SERVER="1", FAMILY=str(int(family)), FLAGS=str(flags)))
+            self.assertEqual(result.returncode, expected, result.stderr)
 
     def test_two_checks_use_one_upload_and_two_archives(self):
         env = self.harbor.environment(self.task, self.out, "e2b", CFG)

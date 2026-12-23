@@ -14,8 +14,8 @@
 在仓库根目录使用 Python 3.11+、curl、GNU tar 和本机已有的 Docker 镜像 `python:3.11-slim-bookworm`。
 
 ```bash
-python3 agent_dist/staged/prepare.py --offline
-agent_dist/staged/verify.sh
+python3 swerpg/agent_dist/staged/prepare.py --offline
+swerpg/agent_dist/staged/verify.sh
 tokenhub/verify_clients.sh
 ```
 
@@ -30,4 +30,4 @@ tokenhub/verify_clients.sh
 
 四组均指向沙箱本地代理 `http://127.0.0.1:18431/v1`。Pi 从独立的 `PI_CODING_AGENT_DIR` 读取 `models.json`，设置 `PI_OFFLINE=1`、`PI_TELEMETRY=0` 和 `LOCAL_PROXY_TOKEN=local-only`。mini 先加载内置的 `mini.yaml`，再合并对应的模型配置，保留原版提示词。`openai/` 是 LiteLLM 的接口前缀，实际转发须核对上表中的请求 ID。真实密钥只留在调度机。
 
-[调度程序](../../tokenhub/README.md#可选-agent)只上传本次模型的配置。mini 通过 `LITELLM_MODEL_REGISTRY_PATH` 读取[参考价](reference-rates.json)，用于原版 CLI 的 3 美元费用限制。费率来自 LiteLLM 1.106.6 的同系列模型，实际 TokenHub 账单可能不同。Pi 的自定义模型未填写费率，不能把模型费用记为零。
+[调度程序](../../tokenhub/README.md#mini-swe-agent-和-pi)只上传本次模型的配置。mini 通过 `LITELLM_MODEL_REGISTRY_PATH` 读取[参考价](reference-rates.json)，用于原版 CLI 的 3 美元费用限制。费率来自 LiteLLM 1.106.6 的同系列模型，实际 TokenHub 账单可能不同。Pi 的自定义模型未填写费率，不能把模型费用记为零。

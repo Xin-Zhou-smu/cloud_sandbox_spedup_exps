@@ -1,5 +1,6 @@
-"""Harbor driver for the single SWERPG solver. The grader stays outside Harbor."""
+"""Shared Harbor solver controls and the original SWERPG v1.3 single-task adapter."""
 import hashlib
+from contextlib import suppress
 from importlib.metadata import version
 from pathlib import Path
 import shlex
@@ -56,8 +57,9 @@ def load_task(instance_id, cfg, base, platform):
 
 def environment(task, out, platform, cfg):
     env = task.config.environment
+    v21 = task.config.metadata.get("dataset") == "SWERPG-v2.1"
     return EnvironmentFactory.create_environment_from_import_path(
-        "tokenhub.harbor_solver:SolverEnvironment",
+        "harbor_tasks.cloud:TaskEnvironment" if v21 else "tokenhub.harbor_solver:SolverEnvironment",
         environment_dir=task.paths.environment_dir, environment_name=task.name,
         session_id=out.name, trial_paths=TrialPaths(out), task_env_config=env,
         network_policy=env.resolve_baseline(), enable_environment_dir_upload=False,
@@ -66,6 +68,8 @@ def environment(task, out, platform, cfg):
 
 class SolverEnvironment(BaseEnvironment):
     """Keep the project's single-instance APIs and SDK file channel, without auto-mounts."""
+
+    use_solver_user = False
 
     def __init__(self, *, platform, resources, **kwargs):
         self.platform = platform
@@ -144,13 +148,17 @@ class SolverEnvironment(BaseEnvironment):
     async def exec(self, command, cwd=None, env=None, timeout_sec=None, user=None):
         if user is not None or env:
             raise ValueError("This task uses a fixed solver user and environment")
-        day = self.platform == "daytona"
-        prefix = "runuser -u solver -- " if day else ""
-        path = ("" if day else "/tmp/py/bin:") + "/usr/local/bin:/usr/bin:/bin"
+        dedicated = self.platform == "daytona" or self.use_solver_user
+        prefix = "runuser -u solver -- " if dedicated else ""
+        path = ("" if dedicated else "/tmp/py/bin:") + "/usr/local/bin:/usr/bin:/bin"
+        private = self.use_solver_user and read(self.out/"metadata.json").get("agent_cli") == "opencode"
+        extra = "SWERPG_PRIVATE_SERVER=1 " if private else ""
         cmd = (f"cd {shlex.quote(cwd or self.task_env_config.workdir)} && {prefix}"
-               f"env -i PATH={path} HOME={'/home/solver' if day else '$HOME'} "
+               f"env -i PATH={path} HOME={'/home/solver' if dedicated else '$HOME'} {extra}"
                f"{GUARD} bash -ec {shlex.quote(command)}")
         r = self.box.process.exec(cmd, timeout=timeout_sec or 60)
+        if r.exit_code and self.use_solver_user:
+            atomic(self.out/"healthcheck-error.log", r.result[-2000:])
         return ExecResult(stdout=r.result, return_code=r.exit_code)
 
     async def install_guard(self, binary):
@@ -162,7 +170,7 @@ class SolverEnvironment(BaseEnvironment):
             raise RuntimeError("Unable to prepare network check")
 
     async def verify(self, label):
-        # Check the artifacts before *each* invocation, including after Pi probe.
+        # Check the artifacts before each invocation, including after the probe.
         guard_hash = read(self.out/"metadata.json")["solver_guard_sha256"]
         script_hash = hashlib.sha256((self.out/"check_offline.py").read_bytes()).hexdigest()
         cmd = (f"echo '{guard_hash}  {GUARD}' | sha256sum -c - && "
@@ -171,8 +179,13 @@ class SolverEnvironment(BaseEnvironment):
             raise RuntimeError("Unexpected solver guard or network check")
         try:
             await self.run_healthcheck()
-        finally:
-            await self.download_file("/tmp/network-check.json", self.out/f"network-{label}.json")
+        except Exception:
+            # The guard may stop before the probe writes any JSON. Keep the
+            # original error, and archive any evidence that was produced.
+            with suppress(Exception):
+                await self.download_file("/tmp/network-check.json", self.out/f"network-{label}.json")
+            raise
+        await self.download_file("/tmp/network-check.json", self.out/f"network-{label}.json")
         evidence = read(self.out/f"network-{label}.json")
         if (set(evidence) != {"loopback","dns","udp_dns","tcp_dns","tcp_control",
                               "http_ipv4","https_ipv4","https_ipv6"}

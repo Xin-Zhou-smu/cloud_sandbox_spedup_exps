@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "test_source": "/root/SWERPG-Bench/refined_swerpg_2612/v1/v1.3/data/python_valid_data_updated_audited.jsonl",
-  "root": "/root/SWERPG-Bench-self-check/results",
+  "root": "swerpg/results",
   "states": ["running", "completed", "incomplete"],
   "path": "running/{experiment}/{dataset}/{agent}--{model}/{resources}/{platform}/{instance_id}/{run_id}",
   "run_id": "{utc_YYYYMMDDTHHMMSSffffffZ}--{uuid4_hex}",
